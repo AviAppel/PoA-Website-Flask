@@ -112,61 +112,67 @@ def _is_ai_party(party_type, doc):
 # Propose
 # ---------------------------------------------------------------------------
 
-@trade_route_routes.route("/trade_routes/propose", methods=["POST"])
-def propose_trade_route():
-    proposer = request.form.get("proposer_nation", "").strip()
-    acceptor = request.form.get("acceptor_nation", "").strip()
-    proposer_type = request.form.get("proposer_type", "nation").strip() or "nation"
-    acceptor_type = request.form.get("acceptor_type", "nation").strip() or "nation"
+def _result(ok, message, category=None, status=200, **extra):
+    """Outcome of a trade route action, shared by the web routes (which
+    flash `message` with `category`) and the bot API (which returns it as
+    JSON with HTTP `status`)."""
+    result = {
+        "ok": ok,
+        "message": message,
+        "category": category or ("success" if ok else "danger"),
+        "status": status,
+    }
+    result.update(extra)
+    return result
+
+
+def _flash_and_redirect(result, success_url):
+    flash(result["message"], result["category"])
+    if result["ok"]:
+        return redirect(request.referrer or success_url)
+    return redirect(request.referrer or url_for("base_routes.index"))
+
+
+def propose_route(proposer, acceptor, proposer_type, acceptor_type,
+                  resources_a_to_b, resources_b_to_a, duration_ticks, proposal_note):
+    """Propose a trade route on behalf of the current user (g.user), with
+    every check the propose form makes. A `duration_ticks` of None or <= 0
+    means indefinite. Returns a _result dict; on success it holds route_id
+    (awaiting the partner) or change_id (an AI party: awaiting a
+    moderator)."""
+    if not duration_ticks or duration_ticks <= 0:
+        duration_ticks = None
+    proposal_note = (proposal_note or "").strip() or None
 
     if not _can_act_on_party(proposer_type, proposer):
-        flash("You do not have permission to propose a trade route for that party.", "danger")
-        return redirect(request.referrer or url_for("base_routes.index"))
+        return _result(False, "You do not have permission to propose a trade route for that party.", "danger", status=403)
 
     if proposer == acceptor and proposer_type == acceptor_type:
-        flash("A party cannot trade with itself.", "danger")
-        return redirect(request.referrer or url_for("base_routes.index"))
+        return _result(False, "A party cannot trade with itself.", "danger", status=400)
 
-    # Parse resources
     try:
-        resources_a_to_b = json.loads(request.form.get("resources_a_to_b", "[]"))
-        resources_b_to_a = json.loads(request.form.get("resources_b_to_a", "[]"))
-    except (ValueError, TypeError):
-        flash("Invalid resource list.", "danger")
-        return redirect(request.referrer or url_for("base_routes.index"))
-
-    resources_a_to_b = [
-        {"resource": e["resource"], "quantity": int(e.get("quantity", 0))}
-        for e in resources_a_to_b
-        if e.get("resource") and int(e.get("quantity", 0)) > 0
-    ]
-    resources_b_to_a = [
-        {"resource": e["resource"], "quantity": int(e.get("quantity", 0))}
-        for e in resources_b_to_a
-        if e.get("resource") and int(e.get("quantity", 0)) > 0
-    ]
+        resources_a_to_b = [
+            {"resource": e["resource"], "quantity": int(e.get("quantity", 0))}
+            for e in resources_a_to_b
+            if e.get("resource") and int(e.get("quantity", 0)) > 0
+        ]
+        resources_b_to_a = [
+            {"resource": e["resource"], "quantity": int(e.get("quantity", 0))}
+            for e in resources_b_to_a
+            if e.get("resource") and int(e.get("quantity", 0)) > 0
+        ]
+    except (ValueError, TypeError, AttributeError, KeyError):
+        return _result(False, "Invalid resource list.", status=400)
 
     if not resources_a_to_b and not resources_b_to_a:
-        flash("A trade route must include at least one resource.", "danger")
-        return redirect(request.referrer or url_for("base_routes.index"))
-
-    duration_raw = request.form.get("duration_ticks", "0").strip()
-    try:
-        duration_ticks = int(duration_raw)
-        if duration_ticks <= 0:
-            duration_ticks = None
-    except ValueError:
-        duration_ticks = None
-
-    proposal_note = request.form.get("proposal_note", "").strip() or None
+        return _result(False, "A trade route must include at least one resource.", "danger", status=400)
 
     # Check road connectivity
     dist, connected = get_road_path_distance(
         proposer, acceptor, party_a_type=proposer_type, party_b_type=acceptor_type,
     )
     if not connected:
-        flash(f"No road connection found between {proposer} and {acceptor}.", "danger")
-        return redirect(request.referrer or url_for("base_routes.index"))
+        return _result(False, f"No road connection found between {proposer} and {acceptor}.", "danger", status=400)
 
     # Compute delay
     nation_a_doc = _resolve_party_doc(proposer_type, proposer, {"trade_speed": 1, "temperament": 1, "export_slots": 1, "import_slots": 1, "players": 1})
@@ -184,16 +190,14 @@ def propose_trade_route():
         export_cap = (nation_a_doc or {}).get("export_slots", 3)
         new_export_cost = _slot_cost_for_direction(resources_a_to_b, capacity)
         if export_used + new_export_cost > export_cap:
-            flash(f"{proposer} does not have enough export slots for this route.", "danger")
-            return redirect(request.referrer or url_for("base_routes.index"))
+            return _result(False, f"{proposer} does not have enough export slots for this route.", "danger", status=400)
 
     if resources_b_to_a:
         _, import_used = count_route_slots(proposer)
         import_cap = (nation_a_doc or {}).get("import_slots", 3)
         new_import_cost = _slot_cost_for_direction(resources_b_to_a, capacity)
         if import_used + new_import_cost > import_cap:
-            flash(f"{proposer} does not have enough import slots for this route.", "danger")
-            return redirect(request.referrer or url_for("base_routes.index"))
+            return _result(False, f"{proposer} does not have enough import slots for this route.", "danger", status=400)
 
     current_session = _current_session()
 
@@ -233,42 +237,79 @@ def propose_trade_route():
             after_data=route_doc,
             reason=change_reason,
         )
-        if change_id:
-            flash(f"Trade route involving an AI party submitted for moderator approval (change #{change_id}).", "info")
-        return redirect(request.referrer or _party_item_url(proposer_type, proposer))
+        if not change_id:
+            return _result(False, "Failed to submit the trade route for moderator approval.", status=500)
+        return _result(
+            True,
+            f"Trade route involving an AI party submitted for moderator approval (change #{change_id}).",
+            "info",
+            status=201,
+            change_id=str(change_id),
+        )
 
-    mongo.db.trade_routes.insert_one(route_doc)
-    flash(f"Trade route proposed to {acceptor}. Awaiting their acceptance.", "success")
-    return redirect(request.referrer or _party_item_url(proposer_type, proposer))
+    inserted = mongo.db.trade_routes.insert_one(route_doc)
+    return _result(
+        True,
+        f"Trade route proposed to {acceptor}. Awaiting their acceptance.",
+        status=201,
+        route_id=str(inserted.inserted_id),
+    )
+
+
+@trade_route_routes.route("/trade_routes/propose", methods=["POST"])
+def propose_trade_route():
+    proposer = request.form.get("proposer_nation", "").strip()
+    acceptor = request.form.get("acceptor_nation", "").strip()
+    proposer_type = request.form.get("proposer_type", "nation").strip() or "nation"
+    acceptor_type = request.form.get("acceptor_type", "nation").strip() or "nation"
+
+    # Parse resources
+    try:
+        resources_a_to_b = json.loads(request.form.get("resources_a_to_b", "[]"))
+        resources_b_to_a = json.loads(request.form.get("resources_b_to_a", "[]"))
+    except (ValueError, TypeError):
+        flash("Invalid resource list.", "danger")
+        return redirect(request.referrer or url_for("base_routes.index"))
+
+    duration_raw = request.form.get("duration_ticks", "0").strip()
+    try:
+        duration_ticks = int(duration_raw)
+    except ValueError:
+        duration_ticks = None
+
+    result = propose_route(
+        proposer, acceptor, proposer_type, acceptor_type,
+        resources_a_to_b, resources_b_to_a, duration_ticks,
+        request.form.get("proposal_note", ""),
+    )
+    return _flash_and_redirect(result, _party_item_url(proposer_type, proposer))
 
 
 # ---------------------------------------------------------------------------
 # Accept
 # ---------------------------------------------------------------------------
 
-@trade_route_routes.route("/trade_routes/<route_id>/accept", methods=["POST"])
-def accept_trade_route(route_id):
+def accept_route(route_id):
+    """Accept a pending trade route on behalf of the current user (g.user),
+    with the acceptor's slot checks. Returns a _result dict; on success it
+    holds the route document as it was before acceptance."""
     from bson import ObjectId
     try:
         oid = ObjectId(route_id)
     except Exception:
-        flash("Invalid route ID.", "danger")
-        return redirect(request.referrer or url_for("base_routes.index"))
+        return _result(False, "Invalid route ID.", "danger", status=400)
 
     route = mongo.db.trade_routes.find_one({"_id": oid})
     if not route:
-        flash("Trade route not found.", "danger")
-        return redirect(request.referrer or url_for("base_routes.index"))
+        return _result(False, "Trade route not found.", "danger", status=404)
 
     if route.get("status") != "pending":
-        flash("This route is not pending acceptance.", "warning")
-        return redirect(request.referrer or url_for("base_routes.index"))
+        return _result(False, "This route is not pending acceptance.", "warning", status=409)
 
     acceptor = route["nation_b"]
     acceptor_type = route.get("nation_b_type", "nation")
     if not _can_act_on_party(acceptor_type, acceptor):
-        flash("You do not have permission to accept this trade route.", "danger")
-        return redirect(request.referrer or url_for("base_routes.index"))
+        return _result(False, "You do not have permission to accept this trade route.", "danger", status=403)
 
     # Slot check for acceptor — each direction's check only runs when THIS
     # route actually asks for that direction's slots (mirrors
@@ -293,13 +334,11 @@ def accept_trade_route(route_id):
         if resources_a_to_b:
             new_import = _slot_cost_for_direction(resources_a_to_b, capacity)
             if import_used + new_import > import_cap:
-                flash(f"{acceptor} does not have enough import slots.", "danger")
-                return redirect(request.referrer or url_for("base_routes.index"))
+                return _result(False, f"{acceptor} does not have enough import slots.", "danger", status=400)
         if resources_b_to_a:
             new_export = _slot_cost_for_direction(resources_b_to_a, capacity)
             if export_used + new_export > export_cap:
-                flash(f"{acceptor} does not have enough export slots.", "danger")
-                return redirect(request.referrer or url_for("base_routes.index"))
+                return _result(False, f"{acceptor} does not have enough export slots.", "danger", status=400)
 
     current_session = _current_session()
     mongo.db.trade_routes.update_one(
@@ -307,41 +346,54 @@ def accept_trade_route(route_id):
         {"$set": {"status": "active", "accepted_session": current_session}},
     )
 
-    flash(f"Trade route with {route['nation_a']} accepted.", "success")
-    return redirect(request.referrer or _party_item_url(acceptor_type, acceptor))
+    return _result(True, f"Trade route with {route['nation_a']} accepted.", route=route)
+
+
+@trade_route_routes.route("/trade_routes/<route_id>/accept", methods=["POST"])
+def accept_trade_route(route_id):
+    result = accept_route(route_id)
+    route = result.get("route") or {}
+    return _flash_and_redirect(
+        result, _party_item_url(route.get("nation_b_type", "nation"), route.get("nation_b", ""))
+    )
 
 
 # ---------------------------------------------------------------------------
 # Reject
 # ---------------------------------------------------------------------------
 
-@trade_route_routes.route("/trade_routes/<route_id>/reject", methods=["POST"])
-def reject_trade_route(route_id):
+def reject_route(route_id):
+    """Reject a pending trade route on behalf of the current user (g.user).
+    Returns a _result dict; on success it holds the route document."""
     from bson import ObjectId
     try:
         oid = ObjectId(route_id)
     except Exception:
-        flash("Invalid route ID.", "danger")
-        return redirect(request.referrer or url_for("base_routes.index"))
+        return _result(False, "Invalid route ID.", "danger", status=400)
 
     route = mongo.db.trade_routes.find_one({"_id": oid})
     if not route:
-        flash("Trade route not found.", "danger")
-        return redirect(request.referrer or url_for("base_routes.index"))
+        return _result(False, "Trade route not found.", "danger", status=404)
 
     if route.get("status") != "pending":
-        flash("This route is not pending.", "warning")
-        return redirect(request.referrer or url_for("base_routes.index"))
+        return _result(False, "This route is not pending.", "warning", status=409)
 
     rejector = route["nation_b"]
     rejector_type = route.get("nation_b_type", "nation")
     if not _can_act_on_party(rejector_type, rejector):
-        flash("You do not have permission to reject this trade route.", "danger")
-        return redirect(request.referrer or url_for("base_routes.index"))
+        return _result(False, "You do not have permission to reject this trade route.", "danger", status=403)
 
     mongo.db.trade_routes.update_one({"_id": oid}, {"$set": {"status": "rejected"}})
-    flash(f"Trade route from {route['nation_a']} rejected.", "success")
-    return redirect(request.referrer or _party_item_url(rejector_type, rejector))
+    return _result(True, f"Trade route from {route['nation_a']} rejected.", route=route)
+
+
+@trade_route_routes.route("/trade_routes/<route_id>/reject", methods=["POST"])
+def reject_trade_route(route_id):
+    result = reject_route(route_id)
+    route = result.get("route") or {}
+    return _flash_and_redirect(
+        result, _party_item_url(route.get("nation_b_type", "nation"), route.get("nation_b", ""))
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -1548,6 +1548,30 @@ def _apply_trade_fulfillment_to_nation(after_data, trade_type, resource, price, 
     return quantity
 
 
+def fulfil_market_desire(nation, resource, trade_type, price, quantity):
+    """Fill up to `quantity` of the nation's posted desire matching
+    resource, trade_type and price. Returns (before_data, after_data,
+    fulfilled_quantity), where fulfilled_quantity is None if the nation has
+    no such desire and 0 if it lacks the stock or funds."""
+    # Create a copy of the nation for before/after comparison
+    before_data = deepcopy(nation)
+    after_data = deepcopy(nation)
+
+    # Find and update the resource desire
+    fulfilled_quantity = None
+    for i, desire in enumerate(after_data.get("resource_desires", [])):
+        if desire.get("resource") == resource and desire.get("trade_type") == trade_type and desire.get("price") == price:
+            current_quantity = desire.get("quantity", 0)
+            requested = min(quantity, current_quantity)
+            fulfilled_quantity = (
+                _apply_trade_fulfillment_to_nation(after_data, trade_type, resource, price, requested)
+                if requested > 0 else 0
+            )
+            after_data["resource_desires"][i]["quantity"] = current_quantity - fulfilled_quantity
+            break
+    return before_data, after_data, fulfilled_quantity
+
+
 @data_item_routes.route("/markets/trade/request", methods=["POST"])
 def market_trade_request():
     nation_id = request.form.get("nation_id")
@@ -1565,22 +1589,9 @@ def market_trade_request():
         flash("Nation not found")
         return redirect("/go_back")
     
-    # Create a copy of the nation for before/after comparison
-    before_data = deepcopy(nation)
-    after_data = deepcopy(nation)
-    
-    # Find and update the resource desire
-    fulfilled_quantity = None
-    for i, desire in enumerate(after_data.get("resource_desires", [])):
-        if desire.get("resource") == resource and desire.get("trade_type") == trade_type and desire.get("price") == price:
-            current_quantity = desire.get("quantity", 0)
-            requested = min(quantity, current_quantity)
-            fulfilled_quantity = (
-                _apply_trade_fulfillment_to_nation(after_data, trade_type, resource, price, requested)
-                if requested > 0 else 0
-            )
-            after_data["resource_desires"][i]["quantity"] = current_quantity - fulfilled_quantity
-            break
+    before_data, after_data, fulfilled_quantity = fulfil_market_desire(
+        nation, resource, trade_type, price, quantity
+    )
 
     if fulfilled_quantity == 0:
         flash("Trade could not be fulfilled — the nation lacks the stock or funds to complete it.")
@@ -1617,22 +1628,9 @@ def market_trade_save():
         flash("Nation not found")
         return redirect("/go_back")
     
-    # Create a copy of the nation for before/after comparison
-    before_data = deepcopy(nation)
-    after_data = deepcopy(nation)
-    
-    # Find and update the resource desire
-    fulfilled_quantity = None
-    for i, desire in enumerate(after_data.get("resource_desires", [])):
-        if desire.get("resource") == resource and desire.get("trade_type") == trade_type and desire.get("price") == price:
-            current_quantity = desire.get("quantity", 0)
-            requested = min(quantity, current_quantity)
-            fulfilled_quantity = (
-                _apply_trade_fulfillment_to_nation(after_data, trade_type, resource, price, requested)
-                if requested > 0 else 0
-            )
-            after_data["resource_desires"][i]["quantity"] = current_quantity - fulfilled_quantity
-            break
+    before_data, after_data, fulfilled_quantity = fulfil_market_desire(
+        nation, resource, trade_type, price, quantity
+    )
 
     if fulfilled_quantity == 0:
         flash("Trade could not be fulfilled — the nation lacks the stock or funds to complete it.")
