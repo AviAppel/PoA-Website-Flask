@@ -6,6 +6,8 @@ Tests for the external-integration API (routes/api_routes.py):
   plain-text options ("Unknown", "Lost in <region>"), and rejects unknown
   or ambiguous names instead of storing them verbatim.
 - GET /api/names/<data_type> lists names for the allowlisted types only.
+- POST /api/create-request files an "Add" request for a new artifact, with
+  the same required-field, enum, unique-name and linked-name handling.
 """
 import importlib
 from unittest.mock import patch, MagicMock
@@ -21,7 +23,16 @@ API_KEY = "test-bot-key"
 HEADERS = {"X-API-Key": API_KEY}
 
 ARTIFACT_SCHEMA = {
+    "required": ["name", "effect_description"],
     "properties": {
+        "equipped": {"bsonType": "boolean"},
+        "archived": {"bsonType": "boolean"},
+        "creator": {
+            "bsonType": "linked_object",
+            "noneResult": "Unknown",
+            "collections": ["characters"],
+            "static": True,
+        },
         "name": {"bsonType": "string"},
         "rarity": {"bsonType": "enum", "enum": ["Mundane", "Good", "Great", "Legendary", "Mythical"]},
         "effect_description": {"bsonType": "string"},
@@ -159,4 +170,76 @@ class TestNameLists:
 
     def test_key_is_required(self, api_env):
         resp = api_env["client"].get("/api/names/artifacts", base_url="https://localhost")
+        assert resp.status_code == 401
+
+
+def _create(env, new_data, data_type="artifacts"):
+    return env["client"].post("/api/create-request", headers=HEADERS, json={
+        "user": "111", "data_type": data_type, "new_data": new_data, "reason": "new one",
+    }, base_url="https://localhost")
+
+
+class TestCreateRequest:
+    VALID = {"name": "Moonstone Ring", "rarity": "Great", "effect_description": "Glows."}
+
+    def test_files_an_add_request_with_defaults_and_resolved_links(self, api_env):
+        resp = _create(api_env, dict(self.VALID, owner="Hero", creator="Hero"))
+        assert resp.status_code == 201, resp.get_json()
+        assert resp.get_json() == {"change_id": "change123", "status": "Pending"}
+        args = api_env["request_change"].call_args.args
+        assert args[0] == "artifacts" and args[1] is None and args[2] == "Add" and args[3] == {}
+        after = args[4]
+        assert after["name"] == "Moonstone Ring"
+        assert after["owner"] == str(api_env["hero_id"])
+        assert after["creator"] == str(api_env["hero_id"])
+        assert after["equipped"] is False and after["archived"] is False
+        assert "artifact_slot_usage" not in after  # calculated
+
+    def test_reason_is_passed_through(self, api_env):
+        _create(api_env, self.VALID)
+        assert api_env["request_change"].call_args.args[5] == "new one"
+
+    @pytest.mark.parametrize("missing", ["name", "effect_description"])
+    def test_required_fields_must_be_present(self, api_env, missing):
+        data = dict(self.VALID); data[missing] = "  "
+        resp = _create(api_env, data)
+        assert resp.status_code == 400
+        assert missing in resp.get_json()["error"]
+        api_env["request_change"].assert_not_called()
+
+    def test_enum_value_is_checked(self, api_env):
+        resp = _create(api_env, dict(self.VALID, rarity="Epic"))
+        assert resp.status_code == 400
+        api_env["request_change"].assert_not_called()
+
+    def test_name_must_be_unique(self, api_env):
+        resp = _create(api_env, dict(self.VALID, name=" Sunblade "))
+        assert resp.status_code == 409
+        api_env["request_change"].assert_not_called()
+
+    def test_calculated_fields_are_refused(self, api_env):
+        resp = _create(api_env, dict(self.VALID, artifact_slot_usage=9))
+        assert resp.status_code == 400
+        api_env["request_change"].assert_not_called()
+
+    def test_unknown_linked_name_is_refused(self, api_env):
+        resp = _create(api_env, dict(self.VALID, creator="Nobody"))
+        assert resp.status_code == 404
+        api_env["request_change"].assert_not_called()
+
+    def test_only_allowlisted_types(self, api_env):
+        resp = _create(api_env, {"name": "Newland"}, data_type="nations")
+        assert resp.status_code == 400
+        api_env["request_change"].assert_not_called()
+
+    def test_unknown_player_is_refused(self, api_env):
+        resp = api_env["client"].post("/api/create-request", headers=HEADERS, json={
+            "user": "999", "data_type": "artifacts", "new_data": self.VALID,
+        }, base_url="https://localhost")
+        assert resp.status_code == 404
+
+    def test_key_is_required(self, api_env):
+        resp = api_env["client"].post("/api/create-request", json={
+            "user": "111", "data_type": "artifacts", "new_data": self.VALID,
+        }, base_url="https://localhost")
         assert resp.status_code == 401

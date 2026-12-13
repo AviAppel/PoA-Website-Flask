@@ -181,3 +181,116 @@ def create_change_request():
         return jsonify({'error': 'Failed to create change request'}), 500
 
     return jsonify({'change_id': str(change_id), 'status': 'Pending'}), 201
+
+
+# data_types /api/create-request can request new items of. Kept to an
+# explicit allowlist so each type's creation path is considered on its own.
+_CREATE_DATA_TYPES = {'artifacts'}
+
+
+@api_routes.route('/api/create-request', methods=['POST'])
+@api_key_required
+def create_item_request():
+    """Submit a request to create a new item, as if it had been filled in
+    on the item type's own "new" form. Always creates a Pending request —
+    nothing is created until a moderator approves it, exactly like a
+    normal player-submitted creation.
+
+    Expected JSON body:
+      {
+        "user": "<discord id, matches players.id>",
+        "data_type": "artifacts",            // see _CREATE_DATA_TYPES
+        "new_data": {"name": "...", ...},    // the new item's fields
+        "reason": "optional; defaults if omitted"
+      }
+
+    Fields must be ones the new form would submit (not calculated). The
+    schema's required fields must be present and non-empty, enum fields
+    must hold one of their values, and the name must be unique, the same
+    checks the new form makes. Linked fields take a name, as in
+    /api/change-request. Omitted fields take their schema default
+    (booleans default to false, as an unticked checkbox would).
+    """
+    payload = request.get_json(silent=True) or {}
+    user_id = payload.get('user')
+    data_type = payload.get('data_type')
+    new_data = payload.get('new_data')
+    reason = payload.get('reason') or 'Submitted via Discord bot'
+
+    if not user_id or not data_type or not isinstance(new_data, dict):
+        return jsonify({
+            'error': 'Required fields: user (string), data_type (string), new_data (object)'
+        }), 400
+
+    if data_type not in _CREATE_DATA_TYPES or data_type not in category_data:
+        return jsonify({'error': f'Creating {data_type!r} items is not supported'}), 400
+
+    player = mongo.db.players.find_one({'id': str(user_id)})
+    if not player:
+        return jsonify({'error': f'No player found for user {user_id!r}'}), 404
+
+    db = category_data[data_type]['database']
+    schema = category_data[data_type].get('schema', {})
+    properties = schema.get('properties', {})
+    editable_fields = {
+        field for field, field_schema in properties.items()
+        if isinstance(field_schema, dict) and not field_schema.get('calculated', False)
+    }
+
+    unknown_fields = set(new_data.keys()) - editable_fields
+    if unknown_fields:
+        return jsonify({
+            'error': f'new_data includes fields that are not directly editable: {sorted(unknown_fields)}'
+        }), 400
+
+    new_data = dict(new_data)
+    if isinstance(new_data.get('name'), str):
+        new_data['name'] = new_data['name'].strip()
+
+    missing = [
+        field for field in schema.get('required', [])
+        if new_data.get(field) in (None, '') or (isinstance(new_data.get(field), str) and not new_data[field].strip())
+    ]
+    if missing:
+        return jsonify({'error': f'Missing required fields: {missing}'}), 400
+
+    for field, value in new_data.items():
+        field_schema = properties[field]
+        if field_schema.get('bsonType') == 'enum' and value not in field_schema.get('enum', []):
+            return jsonify({
+                'error': f'{field} must be one of {field_schema.get("enum", [])}, not {value!r}'
+            }), 400
+
+    if 'name' in new_data and db.find_one({'name': new_data['name']}, {'_id': 1}):
+        return jsonify({'error': f'A {data_type} item named {new_data["name"]!r} already exists'}), 409
+
+    # Same name-to-id translation as /api/change-request.
+    for field, value in list(new_data.items()):
+        field_schema = properties[field]
+        if field_schema.get('bsonType') == 'linked_object' and field_schema.get('collections'):
+            stored, error = _resolve_linked_object(field, field_schema, value)
+            if error:
+                return jsonify({'error': error[0]}), error[1]
+            new_data[field] = stored
+
+    after_data = {}
+    for field in editable_fields:
+        if field in new_data:
+            after_data[field] = new_data[field]
+        elif 'default' in properties[field]:
+            after_data[field] = deepcopy(properties[field]['default'])
+        elif properties[field].get('bsonType') == 'boolean':
+            after_data[field] = False
+
+    # request_change reads the requester off g.user — see create_change_request.
+    previous_g_user = getattr(g, 'user', None)
+    g.user = {'id': str(user_id)}
+    try:
+        change_id = request_change(data_type, None, 'Add', {}, after_data, reason)
+    finally:
+        g.user = previous_g_user
+
+    if not change_id:
+        return jsonify({'error': 'Failed to create change request'}), 500
+
+    return jsonify({'change_id': str(change_id), 'status': 'Pending'}), 201
