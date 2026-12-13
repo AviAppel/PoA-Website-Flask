@@ -226,7 +226,11 @@
               {% endfor %}
               {% for fkey in ['resource', 'resource_from', 'resource_to', 'job', 'field', 'attribute', 'unit_category', 'unit_stat', 'tier', 'tech_category', 'terrain', 'target_type', 'target_value', 'unit_name', 'district_key', 'district_category', 'city'] %}
                 {% if fkey not in used_keys %}
-                  <input type="hidden" name="{{ field_name }}-{{ idx }}-{{ fkey }}" id="{{ field_name }}-{{ idx }}-{{ fkey }}" value="">
+                  {# Blank, to clear values left from a previous modifier type — except
+                     the legacy "field" key, which modifiers without a modifier_type
+                     (e.g. district_duration_tick's district_sessions_* counters) still
+                     depend on: blanking it here erased the counter on every edit. #}
+                  <input type="hidden" name="{{ field_name }}-{{ idx }}-{{ fkey }}" id="{{ field_name }}-{{ idx }}-{{ fkey }}" value="{{ (item.get('field') or '') if fkey == 'field' else '' }}">
                 {% endif %}
               {% endfor %}
             </div>
@@ -517,7 +521,8 @@
               {% endfor %}
               {% for fkey in ['resource', 'resource_from', 'resource_to', 'job', 'field', 'attribute', 'unit_category', 'unit_stat', 'tier', 'tech_category', 'terrain', 'target_type', 'target_value', 'unit_name', 'district_key', 'district_category', 'city'] %}
                 {% if fkey not in used_keys %}
-                <input type="hidden" name="{{ modifier_field.form[fkey].name }}" value="">
+                {# See the dict-mode loop above: keep the legacy "field" key's value. #}
+                <input type="hidden" name="{{ modifier_field.form[fkey].name }}" value="{{ (modifier_field.form[fkey].data or '') if fkey == 'field' else '' }}">
                 {% endif %}
               {% endfor %}
             </div>
