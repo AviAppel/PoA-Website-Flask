@@ -353,6 +353,27 @@ def _player_nation_names(player):
     return sorted(names)
 
 
+def _player_merchant_names(player):
+    """Names of the merchant companies a player runs, through a character
+    whose ruling_nation_org is the company — the ownership rule
+    is_item_owner (and so trade route permission checks) uses."""
+    player_id = str(player['_id'])
+    org_ids = [
+        c.get('ruling_nation_org')
+        for c in mongo.db.characters.find(
+            {'player': player_id, 'ruling_nation_org': {'$nin': [None, '']}},
+            {'ruling_nation_org': 1},
+        )
+    ]
+    object_ids = [ObjectId(str(o)) for o in org_ids if o and ObjectId.is_valid(str(o))]
+    names = {
+        m['name']
+        for m in mongo.db.merchants.find({'_id': {'$in': object_ids}}, {'name': 1})
+        if m.get('name')
+    }
+    return sorted(names)
+
+
 def _route_summary(route):
     return {
         'id': str(route['_id']),
@@ -465,22 +486,25 @@ def create_market_trade_request():
 @api_routes.route('/api/trade-routes/for-user/<user_id>', methods=['GET'])
 @api_key_required
 def trade_routes_for_user(user_id):
-    """{"nations": [...], "pending": [...]}: the nations this Discord user
-    rules, and the trade routes waiting for one of them to accept or
-    reject."""
+    """{"nations": [...], "merchants": [...], "pending": [...]}: the nations
+    this Discord user rules, the merchant companies they run, and the trade
+    routes waiting for one of those to accept or reject."""
     player = mongo.db.players.find_one({'id': str(user_id)})
     if not player:
         return jsonify({'error': f'No player found for user {user_id!r}'}), 404
     nations = _player_nation_names(player)
+    merchants = _player_merchant_names(player)
     pending = [
         _route_summary(r)
         for r in mongo.db.trade_routes.find({
             'status': 'pending',
-            'nation_b': {'$in': nations},
-            'nation_b_type': {'$in': [None, 'nation']},
+            '$or': [
+                {'nation_b': {'$in': nations}, 'nation_b_type': {'$in': [None, 'nation']}},
+                {'nation_b': {'$in': merchants}, 'nation_b_type': 'merchant'},
+            ],
         })
     ]
-    return jsonify({'nations': nations, 'pending': pending})
+    return jsonify({'nations': nations, 'merchants': merchants, 'pending': pending})
 
 
 def _parse_route_resources(entries, valid_keys, side):
@@ -504,16 +528,18 @@ def _parse_route_resources(entries, valid_keys, side):
 @api_routes.route('/api/trade-routes/propose', methods=['POST'])
 @api_key_required
 def propose_trade_route_api():
-    """Propose a trade route from a nation to a nation or merchant company,
-    like the propose form on a nation's page, with the same checks: the
-    user must rule the proposing nation, the parties must be connected by
-    road, and the proposer needs the export/import slots. Goes to the
-    partner to accept, or to a moderator if either party is AI.
+    """Propose a trade route between nations and/or merchant companies, like
+    the propose form on a nation's or merchant's page, with the same
+    checks: the user must rule the proposing nation or run the proposing
+    company, the parties must be connected by road, and the proposer needs
+    the export/import slots. Goes to the partner to accept, or to a
+    moderator if either party is AI.
 
     Expected JSON body:
       {"user": "<discord id>", "proposer": "<nation>", "partner": "<nation>",
        "proposer_sends": [{"resource": "<key>", "quantity": 2}, ...],
        "partner_sends": [...],
+       "proposer_type": "nation", // optional: "nation" (default) or "merchant"
        "partner_type": "nation",  // optional: "nation" (default) or "merchant"
        "duration_ticks": 0,   // optional; 0 or omitted = indefinite
        "note": "optional"}
@@ -524,9 +550,11 @@ def propose_trade_route_api():
     partner = (payload.get('partner') or '').strip()
     if not user_id or not proposer or not partner:
         return jsonify({'error': 'Required fields: user, proposer, partner'}), 400
+    proposer_type = payload.get('proposer_type') or 'nation'
     partner_type = payload.get('partner_type') or 'nation'
-    if partner_type not in ('nation', 'merchant'):
-        return jsonify({'error': 'partner_type must be "nation" or "merchant"'}), 400
+    for key, value in (('proposer_type', proposer_type), ('partner_type', partner_type)):
+        if value not in ('nation', 'merchant'):
+            return jsonify({'error': f'{key} must be "nation" or "merchant"'}), 400
 
     valid_keys = {r['key'] for r in _trade_resources()}
     sends, error = _parse_route_resources(payload.get('proposer_sends'), valid_keys, 'proposer_sends')
@@ -542,17 +570,16 @@ def propose_trade_route_api():
 
     if not mongo.db.players.find_one({'id': str(user_id)}):
         return jsonify({'error': f'No player found for user {user_id!r}'}), 404
-    if not mongo.db.nations.find_one({'name': proposer}, {'_id': 1}):
-        return jsonify({'error': f'No nation named {proposer!r}'}), 404
-    partner_collection = mongo.db.merchants if partner_type == 'merchant' else mongo.db.nations
-    if not partner_collection.find_one({'name': partner}, {'_id': 1}):
-        kind = 'merchant company' if partner_type == 'merchant' else 'nation'
-        return jsonify({'error': f'No {kind} named {partner!r}'}), 404
+    for name, party_type in ((proposer, proposer_type), (partner, partner_type)):
+        collection = mongo.db.merchants if party_type == 'merchant' else mongo.db.nations
+        if not collection.find_one({'name': name}, {'_id': 1}):
+            kind = 'merchant company' if party_type == 'merchant' else 'nation'
+            return jsonify({'error': f'No {kind} named {name!r}'}), 404
 
     from routes.trade_route_routes import propose_route
     with _acting_as(user_id):
         result = propose_route(
-            proposer, partner, 'nation', partner_type, sends, receives, duration, payload.get('note'),
+            proposer, partner, proposer_type, partner_type, sends, receives, duration, payload.get('note'),
         )
     return _json_result(result)
 

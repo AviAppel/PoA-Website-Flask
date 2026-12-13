@@ -9,7 +9,7 @@ Tests for the trading endpoints of the external-integration API
   market's page.
 - GET /api/trade-routes/for-user/<id> lists the nations a user rules and
   the routes awaiting their answer.
-- POST /api/trade-routes/propose (to a nation or a merchant company),
+- POST /api/trade-routes/propose (between nations and/or merchant companies),
   .../<id>/accept and .../<id>/reject run
   the website's own propose_route/accept_route/reject_route as the
   requesting Discord user, so its ownership, road and slot rules apply.
@@ -56,6 +56,9 @@ def env(flask_app, test_db, monkeypatch):
     fleet = test_db["merchants"].insert_one({"name": "Golden Fleet", "export_slots": 3, "import_slots": 3}).inserted_id
     test_db["characters"].insert_one({"name": "Captain B", "player": str(bob), "ruling_nation_org": str(fleet)})
     test_db["merchants"].insert_one({"name": "Free Traders"})
+    # Alice also runs a company, with ruling_nation_org stored as an ObjectId.
+    caravan = test_db["merchants"].insert_one({"name": "Silver Caravan", "export_slots": 3, "import_slots": 3}).inserted_id
+    test_db["characters"].insert_one({"name": "Trader A", "player": str(alice), "ruling_nation_org": caravan})
     test_db["nations"].insert_one({
         "name": "Coldkeep", "money": 1000, "money_capacity": 5000,
         "resource_storage": {"iron": 5},
@@ -133,6 +136,7 @@ class TestLists:
         _pending_route(env, partner="Avalon", status="active")
         body = _get(env, "/api/trade-routes/for-user/111").get_json()
         assert body["nations"] == ["Avalon"]
+        assert body["merchants"] == ["Silver Caravan"]
         assert [r["id"] for r in body["pending"]] == [mine]
         assert body["pending"][0]["proposer_sends"] == [{"resource": "iron", "quantity": 1}]
         assert _get(env, "/api/trade-routes/for-user/222").get_json()["nations"] == ["Brightwater"]
@@ -320,7 +324,7 @@ class TestMerchantPartners:
         category_data = {"merchants": {"database": env["db"]["merchants"]}}
         with patch.object(api, "category_data", category_data):
             names = _get(env, "/api/names/merchants").get_json()["names"]
-        assert names == ["Free Traders", "Golden Fleet"]
+        assert names == ["Free Traders", "Golden Fleet", "Silver Caravan"]
 
     def test_pending_routes_say_each_party_type(self, env):
         env["db"]["trade_routes"].insert_one({
@@ -329,3 +333,44 @@ class TestMerchantPartners:
         })
         route = _get(env, "/api/trade-routes/for-user/111").get_json()["pending"][0]
         assert (route["proposer"], route["proposer_type"], route["partner_type"]) == ("Golden Fleet", "merchant", "nation")
+
+
+class TestMerchantProposers:
+    def test_a_company_the_user_runs_can_propose(self, env):
+        resp = _propose(env, user="222", proposer="Golden Fleet", proposer_type="merchant", partner="Avalon")
+        assert resp.status_code == 201, resp.get_json()
+        route = env["db"]["trade_routes"].find_one({"_id": ObjectId(resp.get_json()["route_id"])})
+        assert (route["nation_a"], route["nation_a_type"]) == ("Golden Fleet", "merchant")
+        assert (route["nation_b"], route["nation_b_type"]) == ("Avalon", "nation")
+        env["road"].assert_called_with("Golden Fleet", "Avalon", party_a_type="merchant", party_b_type="nation")
+
+    def test_company_to_company(self, env):
+        resp = _propose(env, user="222", proposer="Golden Fleet", proposer_type="merchant",
+                        partner="Silver Caravan", partner_type="merchant")
+        assert resp.status_code == 201, resp.get_json()
+
+    def test_others_cannot_propose_for_a_company(self, env):
+        resp = _propose(env, user="111", proposer="Golden Fleet", proposer_type="merchant")
+        assert resp.status_code == 403
+        assert env["db"]["trade_routes"].count_documents({}) == 0
+
+    def test_unknown_company(self, env):
+        resp = _propose(env, proposer="Avalon", proposer_type="merchant")
+        assert resp.status_code == 404
+        assert "merchant company" in resp.get_json()["error"]
+
+    def test_proposer_type_is_checked(self, env):
+        assert _propose(env, proposer_type="guild").status_code == 400
+
+    def test_company_runner_sees_and_accepts_routes_sent_to_it(self, env):
+        route_id = str(env["db"]["trade_routes"].insert_one({
+            "nation_a": "Avalon", "nation_a_type": "nation", "nation_b": "Golden Fleet", "nation_b_type": "merchant",
+            "status": "pending", "resources_a_to_b": [{"resource": "iron", "quantity": 1}], "resources_b_to_a": [],
+        }).inserted_id)
+        body = _get(env, "/api/trade-routes/for-user/222").get_json()
+        assert body["merchants"] == ["Golden Fleet"]
+        assert [r["id"] for r in body["pending"]] == [route_id]
+        assert body["pending"][0]["partner_type"] == "merchant"
+        assert _post(env, f"/api/trade-routes/{route_id}/accept", {"user": "111"}).status_code == 403
+        assert _post(env, f"/api/trade-routes/{route_id}/accept", {"user": "222"}).status_code == 200
+        assert env["db"]["trade_routes"].find_one({"_id": ObjectId(route_id)})["status"] == "active"
