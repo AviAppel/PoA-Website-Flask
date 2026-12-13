@@ -429,6 +429,13 @@ def request_change(data_type, item_id, change_type, before_data, after_data, rea
     _reconcile_item_ids(before_data, after_data)
     _ensure_item_ids(after_data)
 
+    # A submitted form fills every field it renders, so values the stored
+    # item never had come back as the form's empty value (0 from a number
+    # box, "" from a "None" dropdown option, False from a checkbox) — and a
+    # stored 0 left blank comes back as None. Don't record those as changes.
+    if change_type == "Update":
+        _ignore_empty_value_round_trips(before_data, after_data)
+
     before_data, after_data = keep_only_differences(before_data, after_data, change_type)
     differential = calculate_int_changes(before_data, after_data)
 
@@ -1825,6 +1832,75 @@ def deep_compare(original, updates):
     elif original != updates:
         return False
     return True
+
+
+def _is_unset(value):
+    return value is None or (isinstance(value, str) and value == "")
+
+
+def _is_empty_value(value):
+    if _is_unset(value) or value is False:
+        return True
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value == 0
+
+
+def _is_empty_value_round_trip(before_value, after_value):
+    """True when before and after are both "empty" and at least one of them
+    is unset (None or ""): what a form round trip produces for a field
+    that has no real value, e.g. a unit the nation never recruited (None)
+    submitted from a number box as 0, a missing linked field submitted from
+    a "None" dropdown option as "", or a stored 0 left blank (None). A real
+    value on either side (5 -> 0, "Elf" -> "") is never treated as one."""
+    if before_value == after_value:
+        return False
+    return (
+        _is_empty_value(before_value)
+        and _is_empty_value(after_value)
+        and (_is_unset(before_value) or _is_unset(after_value))
+    )
+
+
+def _ignore_empty_value_round_trips(before_data, after_data, _in_id_list_item=False):
+    """Make after_data match before_data wherever the two differ only by an
+    empty-value round trip (see _is_empty_value_round_trip), so
+    keep_only_differences doesn't report them as changes. Mutates
+    after_data in place; nested dicts and lists are matched the same way
+    keep_only_differences matches them (lists by item _id when every item
+    has one, otherwise by position).
+
+    A key missing from before_data is set to None in after_data (None vs a
+    missing key is no difference to keep_only_differences_dict), except in
+    an _id-matched list item, where it's removed instead: those items are
+    compared whole, and keep_only_differences_list already drops before
+    keys the after item doesn't have."""
+    if isinstance(before_data, dict) and isinstance(after_data, dict):
+        for key in list(after_data.keys()):
+            before_value = before_data.get(key)
+            after_value = after_data[key]
+            if _is_empty_value_round_trip(before_value, after_value):
+                if key in before_data:
+                    after_data[key] = deepcopy(before_value)
+                elif _in_id_list_item:
+                    del after_data[key]
+                else:
+                    after_data[key] = None
+            else:
+                _ignore_empty_value_round_trips(before_value, after_value)
+    elif isinstance(before_data, list) and isinstance(after_data, list):
+        if _all_have_ids(before_data) and _all_have_ids(after_data):
+            before_by_id = {
+                item["_id"]: item
+                for item in before_data
+                if isinstance(item, dict) and "_id" in item
+            }
+            for item in after_data:
+                if isinstance(item, dict) and item.get("_id") in before_by_id:
+                    _ignore_empty_value_round_trips(
+                        before_by_id[item["_id"]], item, _in_id_list_item=True
+                    )
+        else:
+            for before_item, after_item in zip(before_data, after_data):
+                _ignore_empty_value_round_trips(before_item, after_item)
 
 
 def keep_only_differences(before_data, after_data, change_type):
