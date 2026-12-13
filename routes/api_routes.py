@@ -22,7 +22,7 @@ def hello():
 # data_types whose item names /api/names/<data_type> will list. Only types
 # whose names are public (visibility tier 0) everywhere on the site — the
 # Discord bot uses these for autocomplete when building change requests.
-_NAME_LIST_DATA_TYPES = {'artifacts', 'characters', 'regions'}
+_NAME_LIST_DATA_TYPES = {'artifacts', 'characters', 'merchants', 'regions'}
 
 
 @api_routes.route('/api/names/<data_type>', methods=['GET'])
@@ -357,7 +357,9 @@ def _route_summary(route):
     return {
         'id': str(route['_id']),
         'proposer': route.get('nation_a'),
+        'proposer_type': route.get('nation_a_type') or 'nation',
         'partner': route.get('nation_b'),
+        'partner_type': route.get('nation_b_type') or 'nation',
         'proposer_sends': route.get('resources_a_to_b', []),
         'partner_sends': route.get('resources_b_to_a', []),
         'duration_ticks': route.get('duration_ticks'),
@@ -502,16 +504,17 @@ def _parse_route_resources(entries, valid_keys, side):
 @api_routes.route('/api/trade-routes/propose', methods=['POST'])
 @api_key_required
 def propose_trade_route_api():
-    """Propose a trade route between two nations, like the propose form on a
-    nation's page, with the same checks: the user must rule the proposing
-    nation, the nations must be connected by road, and the proposer needs
-    the export/import slots. Goes to the partner to accept, or to a
-    moderator if either nation is AI.
+    """Propose a trade route from a nation to a nation or merchant company,
+    like the propose form on a nation's page, with the same checks: the
+    user must rule the proposing nation, the parties must be connected by
+    road, and the proposer needs the export/import slots. Goes to the
+    partner to accept, or to a moderator if either party is AI.
 
     Expected JSON body:
       {"user": "<discord id>", "proposer": "<nation>", "partner": "<nation>",
        "proposer_sends": [{"resource": "<key>", "quantity": 2}, ...],
        "partner_sends": [...],
+       "partner_type": "nation",  // optional: "nation" (default) or "merchant"
        "duration_ticks": 0,   // optional; 0 or omitted = indefinite
        "note": "optional"}
     """
@@ -521,6 +524,9 @@ def propose_trade_route_api():
     partner = (payload.get('partner') or '').strip()
     if not user_id or not proposer or not partner:
         return jsonify({'error': 'Required fields: user, proposer, partner'}), 400
+    partner_type = payload.get('partner_type') or 'nation'
+    if partner_type not in ('nation', 'merchant'):
+        return jsonify({'error': 'partner_type must be "nation" or "merchant"'}), 400
 
     valid_keys = {r['key'] for r in _trade_resources()}
     sends, error = _parse_route_resources(payload.get('proposer_sends'), valid_keys, 'proposer_sends')
@@ -536,14 +542,17 @@ def propose_trade_route_api():
 
     if not mongo.db.players.find_one({'id': str(user_id)}):
         return jsonify({'error': f'No player found for user {user_id!r}'}), 404
-    for name in (proposer, partner):
-        if not mongo.db.nations.find_one({'name': name}, {'_id': 1}):
-            return jsonify({'error': f'No nation named {name!r}'}), 404
+    if not mongo.db.nations.find_one({'name': proposer}, {'_id': 1}):
+        return jsonify({'error': f'No nation named {proposer!r}'}), 404
+    partner_collection = mongo.db.merchants if partner_type == 'merchant' else mongo.db.nations
+    if not partner_collection.find_one({'name': partner}, {'_id': 1}):
+        kind = 'merchant company' if partner_type == 'merchant' else 'nation'
+        return jsonify({'error': f'No {kind} named {partner!r}'}), 404
 
     from routes.trade_route_routes import propose_route
     with _acting_as(user_id):
         result = propose_route(
-            proposer, partner, 'nation', 'nation', sends, receives, duration, payload.get('note'),
+            proposer, partner, 'nation', partner_type, sends, receives, duration, payload.get('note'),
         )
     return _json_result(result)
 
