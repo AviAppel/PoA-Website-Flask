@@ -262,7 +262,8 @@ def create_item_request():
             }), 400
 
     if 'name' in new_data and db.find_one({'name': new_data['name']}, {'_id': 1}):
-        return jsonify({'error': f'A {data_type} item named {new_data["name"]!r} already exists'}), 409
+        singular = category_data[data_type].get('singularName', data_type)
+        return jsonify({'error': f'{singular} named {new_data["name"]!r} already exists'}), 409
 
     # Same name-to-id translation as /api/change-request.
     for field, value in list(new_data.items()):
