@@ -486,9 +486,12 @@ def create_market_trade_request():
 @api_routes.route('/api/trade-routes/for-user/<user_id>', methods=['GET'])
 @api_key_required
 def trade_routes_for_user(user_id):
-    """{"nations": [...], "merchants": [...], "pending": [...]}: the nations
-    this Discord user rules, the merchant companies they run, and the trade
-    routes waiting for one of those to accept or reject."""
+    """{"nations": [...], "merchants": [...], "pending": [...], "slots": {...}}:
+    the nations this Discord user rules, the merchant companies they run, the
+    trade routes waiting for one of those to accept or reject, and each
+    ruled nation's remaining export/import slots this session:
+    {"<nation>": {"export": 2, "import": 1}} (None if not calculated yet).
+    Remaining slots are visible to a nation's own players on its page."""
     player = mongo.db.players.find_one({'id': str(user_id)})
     if not player:
         return jsonify({'error': f'No player found for user {user_id!r}'}), 404
@@ -504,7 +507,17 @@ def trade_routes_for_user(user_id):
             ],
         })
     ]
-    return jsonify({'nations': nations, 'merchants': merchants, 'pending': pending})
+    slots = {
+        n['name']: {
+            'export': n.get('remaining_export_slots'),
+            'import': n.get('remaining_import_slots'),
+        }
+        for n in mongo.db.nations.find(
+            {'name': {'$in': nations}},
+            {'name': 1, 'remaining_export_slots': 1, 'remaining_import_slots': 1},
+        )
+    }
+    return jsonify({'nations': nations, 'merchants': merchants, 'pending': pending, 'slots': slots})
 
 
 def _parse_route_resources(entries, valid_keys, side):

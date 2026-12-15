@@ -141,6 +141,17 @@ class TestLists:
         assert body["pending"][0]["proposer_sends"] == [{"resource": "iron", "quantity": 1}]
         assert _get(env, "/api/trade-routes/for-user/222").get_json()["nations"] == ["Brightwater"]
 
+    def test_for_user_lists_remaining_slots_of_ruled_nations(self, env):
+        env["db"]["nations"].update_one(
+            {"name": "Avalon"}, {"$set": {"remaining_export_slots": 2, "remaining_import_slots": 0}}
+        )
+        body = _get(env, "/api/trade-routes/for-user/111").get_json()
+        assert body["slots"] == {"Avalon": {"export": 2, "import": 0}}
+        # Only the user's own nations; not calculated yet -> None.
+        assert _get(env, "/api/trade-routes/for-user/222").get_json()["slots"] == {
+            "Brightwater": {"export": None, "import": None}
+        }
+
     def test_for_unknown_user(self, env):
         assert _get(env, "/api/trade-routes/for-user/999").status_code == 404
 
