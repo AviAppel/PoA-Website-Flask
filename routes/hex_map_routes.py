@@ -1034,6 +1034,66 @@ def city_type_image_upload():
 
 
 # ---------------------------------------------------------------------------
+# Imperial district images
+# ---------------------------------------------------------------------------
+# Imperial districts (json-data/nation_imperial_districts.json) aren't
+# district_defs, so they have no def_key image; the map looks their icon up
+# here by the district's type key instead (tile.district.type, e.g. "arsenal").
+
+
+def _imperial_district_images():
+    doc = mongo.db.global_modifiers.find_one({"name": "imperial_district_images"}) or {}
+    return doc.get("images", {}) or {}
+
+
+@hex_map_routes.route("/api/imperial-districts/image-map")
+def imperial_district_image_map():
+    """Returns {imperial_district_key: image_url} for all imperial districts
+    that have a custom image."""
+    return jsonify(_imperial_district_images())
+
+
+@hex_map_routes.route("/admin/imperial-district-images")
+@admin_required
+def imperial_district_images_page():
+    current_images = _imperial_district_images()
+    districts = [
+        {"key": k, "display_name": v.get("display_name", k), "image": current_images.get(k, "")}
+        for k, v in json_data.get("nation_imperial_districts", {}).items()
+    ]
+    return render_template("imperial_district_images.html", districts=districts)
+
+
+@hex_map_routes.route("/admin/imperial-district-images/upload", methods=["POST"])
+@admin_required
+def imperial_district_image_upload():
+    if "image" not in request.files:
+        return jsonify({"success": False, "error": "No file provided"}), 400
+    file = request.files["image"]
+    if not file.filename:
+        return jsonify({"success": False, "error": "No file selected"}), 400
+
+    ext = os.path.splitext(file.filename)[1].lower()
+    if ext not in _ALLOWED_IMAGE_EXTENSIONS:
+        return jsonify({"success": False, "error": f"File type '{ext}' not allowed"}), 400
+
+    district = request.form.get("district", "").strip()
+    if district not in json_data.get("nation_imperial_districts", {}):
+        return jsonify({"success": False, "error": f"Unknown imperial district {district!r}"}), 400
+
+    s3_key = f"imperial_district_images/{district}{ext}"
+    success, result = upload_bytes_to_s3(file.read(), s3_key, file.content_type or "image/png")
+    if not success:
+        return jsonify({"success": False, "error": result}), 500
+    mongo.db.global_modifiers.update_one(
+        {"name": "imperial_district_images"},
+        {"$set": {f"images.{district}": result}},
+        upsert=True,
+    )
+    return jsonify({"success": True, "url": result})
+
+
+# ---------------------------------------------------------------------------
 # Nation stats / reachability
 # ---------------------------------------------------------------------------
 
