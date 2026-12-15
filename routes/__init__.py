@@ -224,16 +224,20 @@ def inject_modifier_data():
     _db_mrp_defs = list(mongo.db.mrp_defs.find({}, {"_id": 0, "key": 1, "name": 1}).sort("name", 1))
     all_mrp_defs = [{"key": m["key"], "name": m.get("name") or m["key"]} for m in _db_mrp_defs]
 
+    # Unit categories for unit buff modifiers: each builds
+    # "{key}_unit_{stat}", so each key must be a prefix
+    # _get_unit_stat_prefixes (calculations/field_calculations.py) gives
+    # units, or the buff reaches no unit. The editors also only keep a saved
+    # category that's in this list. Infantry/Archer/Siege/Ruler matched no
+    # unit and were dropped; Melee/Ranged (used by districts) were missing.
     all_unit_categories = [
-        {"key": "naval", "name": "Naval"},
-        {"key": "cavalry", "name": "Cavalry"},
-        {"key": "infantry", "name": "Infantry"},
-        {"key": "archer", "name": "Archer"},
-        {"key": "siege", "name": "Siege"},
-        {"key": "support", "name": "Support"},
-        {"key": "ruler", "name": "Ruler"},
-        {"key": "land", "name": "Land (All)"},
         {"key": "all", "name": "All Units"},
+        {"key": "land", "name": "Land (All)"},
+        {"key": "naval", "name": "Naval"},
+        {"key": "support", "name": "Support"},
+        {"key": "melee", "name": "Melee"},
+        {"key": "ranged", "name": "Ranged"},
+        {"key": "cavalry", "name": "Cavalry"},
     ]
 
     all_unit_stats = [
