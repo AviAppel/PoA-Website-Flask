@@ -1927,6 +1927,8 @@ def _get_unit_stat_prefixes(unit_type_str, is_support, is_magical, roles, base_n
     """Return all modifier prefixes that apply to this unit.
 
     Prefixes follow this naming convention (all combinations that apply):
+      unit, all_unit                        (every unit; all_unit is what the
+                                             "All Units" unit_category builds)
       [magical|mundane_][land|naval|support_][role_]unit
       [land|naval|support_]non_ruler_unit   (all processed units are non-ruler)
       civilian_unit                         (hardcoded for units named 'Civilian')
@@ -1934,7 +1936,10 @@ def _get_unit_stat_prefixes(unit_type_str, is_support, is_magical, roles, base_n
     roles: dict with keys 'melee', 'ranged', 'cavalry' (booleans)
     base_name: raw unit name (without era prefix) for special cases
     """
-    prefixes = ["unit", "non_ruler_unit"]
+    # "all_unit": a conditional_unit_buff with unit_category "all" ("All
+    # Units" in the editors) builds "all_unit_{stat}" from its
+    # field_template; without this prefix no unit ever matched it.
+    prefixes = ["unit", "all_unit", "non_ruler_unit"]
     magic_tag = "magical" if is_magical else "mundane"
 
     if is_support:
