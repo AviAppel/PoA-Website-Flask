@@ -16,17 +16,17 @@ Regression tests for the player-facing tick summary rework
   present on the raw document — reading org.get("leaders", []) always
   returned nothing, so no merchant/mercenary/faction tick result ever
   reached the player summary. Fixed via the correct reverse lookup.
-- pop_flee_tick now reports the destination nation's temperament via an
-  optional flee_events list, so a pop fleeing INTO a player nation from an
-  AI source is attributed correctly (previously only fleeing OUT of a
+- pop_flee_tick now reports the destination nation's has_player status via
+  an optional flee_events list, so a pop fleeing INTO a player nation from
+  an AI source is attributed correctly (previously only fleeing OUT of a
   player nation was caught, since the outer loop only ever saw the source
   nation directly).
 - nation_disease_spread_tick gets the same treatment via an optional
   disease_spread_events list — found live in production: "Vampirism has
-  spread from The United Valley to Taika" (Taika a Player nation, The
+  spread from The United Valley to Taika" (Taika a player nation, The
   United Valley not) appeared in full_tick_summary but never in
   player_tick_summary, since attribution only ever looked at the source
-  nation's own temperament.
+  nation's own has_player status.
 """
 from unittest.mock import patch, MagicMock
 from bson import ObjectId
@@ -92,7 +92,7 @@ class TestDiseaseJobDeathTickPlayerAttribution:
         test_db["diseases"].insert_one({
             "_id": disease_id, "name": "Crimson Rot", "job_death_chance": 1.0,
         })
-        test_db["nations"].insert_one({"_id": nation_id, "name": "Testland", "temperament": "Player"})
+        test_db["nations"].insert_one({"_id": nation_id, "name": "Testland", "temperament": "Neutral", "has_player": True})
         test_db["pops"].insert_one({"nation": str(nation_id), "diseases": [str(disease_id)]})
 
         with _patch_mongo(test_db), patch("helpers.tick_helpers.random.random", return_value=0.0):
@@ -124,7 +124,7 @@ class TestDiseaseJobDeathTickPlayerAttribution:
             "_id": disease_id, "name": "Crimson Rot", "job_death_chance": 1.0,
         })
         test_db["nations"].insert_many([
-            {"_id": player_nation, "name": "Alphaland", "temperament": "Player"},
+            {"_id": player_nation, "name": "Alphaland", "temperament": "Neutral", "has_player": True},
             {"_id": ai_nation, "name": "Betaland", "temperament": "Aggressive"},
         ])
         test_db["pops"].insert_many([
@@ -157,7 +157,7 @@ class TestCharacterTickIsPlayerRelevant:
 
     def test_real_player_ruling_a_player_nation_is_included(self, test_db):
         nation_id = ObjectId()
-        test_db["nations"].insert_one({"_id": nation_id, "temperament": "Player"})
+        test_db["nations"].insert_one({"_id": nation_id, "temperament": "Neutral", "has_player": True})
         char = {"player": str(ObjectId()), "ruling_nation_org": str(nation_id)}
         assert th._character_tick_is_player_relevant(char, test_db["nations"]) is True
 
@@ -165,7 +165,7 @@ class TestCharacterTickIsPlayerRelevant:
         overlord_id = ObjectId()
         vassal_id = ObjectId()
         test_db["nations"].insert_many([
-            {"_id": overlord_id, "temperament": "Player"},
+            {"_id": overlord_id, "temperament": "Neutral", "has_player": True},
             {"_id": vassal_id, "temperament": "Neutral", "overlord": str(overlord_id)},
         ])
         char = {"player": str(ObjectId()), "ruling_nation_org": str(vassal_id)}
@@ -227,7 +227,7 @@ class TestPopFleeTickReportsDestinationTemperament:
         test_db["regions"].insert_one({"_id": region_id, "modifiers": []})
         test_db["nations"].insert_one({
             "_id": dest_id, "name": "Haven", "region": str(region_id),
-            "citizenship_stance": "Open", "temperament": "Player",
+            "citizenship_stance": "Open", "temperament": "Neutral", "has_player": True,
         })
         test_db["pops"].insert_one({"nation": str(source_id), "race": "r1", "culture": "c1", "religion": "rel1"})
 
@@ -239,7 +239,7 @@ class TestPopFleeTickReportsDestinationTemperament:
 
         assert "Overcrowded" in result and "Haven" in result
         assert len(flee_events) == 1
-        assert flee_events[0]["to_temperament"] == "Player"
+        assert flee_events[0]["to_has_player"] is True
         assert flee_events[0]["from_id"] == str(source_id)
         assert flee_events[0]["to_id"] == str(dest_id)
 
@@ -326,12 +326,12 @@ class TestNationStabilityTickIsNoLongerExcludedFromThePlayerSummary:
         tests for why this file mirrors it instead of running the full
         tick())."""
         tick_function_label = "Nation Stability Tick"
-        old_nation = {"temperament": "Player", "name": "Testland"}
+        old_nation = {"has_player": True, "name": "Testland"}
         result = "Testland has gained 1 level(s) of stability due to stability_gain_chance.\n"
 
         if tick_function_label in th._EXCLUDED_FROM_PLAYER_SUMMARY_TICK_LABELS:
             included = False
-        elif old_nation.get("temperament", "None") == "Player":
+        elif old_nation.get("has_player"):
             included = True
         else:
             included = False
@@ -369,10 +369,10 @@ class TestExcludedFromPlayerSummary:
         Duration Tick"/"AI Ensure Leader Tick" result must NOT reach
         player_tick_summary."""
         for tick_function_label in ("Nation Income Tick", "District Duration Tick", "AI Ensure Leader Tick"):
-            old_nation = {"temperament": "Player", "name": "Testland"}
+            old_nation = {"has_player": True, "name": "Testland"}
             if tick_function_label in th._EXCLUDED_FROM_PLAYER_SUMMARY_TICK_LABELS:
                 included = False
-            elif old_nation.get("temperament", "None") == "Player":
+            elif old_nation.get("has_player"):
                 included = True
             else:
                 included = False
@@ -482,10 +482,10 @@ class TestNationTechTickWindfallSplit:
         else:
             result = player_result = full_result
 
-        old_nation = {"temperament": "Player"}
+        old_nation = {"has_player": True}
         if tick_function_label in th._EXCLUDED_FROM_PLAYER_SUMMARY_TICK_LABELS:
             player_tick_summary = ""
-        elif old_nation.get("temperament", "None") == "Player":
+        elif old_nation.get("has_player"):
             player_tick_summary = player_result
         else:
             player_tick_summary = ""
@@ -505,18 +505,18 @@ class TestDiseaseSpreadEventPlayerAttributionEndToEnd:
 
     def test_spread_to_a_player_destination_is_flagged(self):
         disease_spread_events = [
-            {"from_id": "src1", "to_id": "dst1", "to_temperament": "Player"},
+            {"from_id": "src1", "to_id": "dst1", "to_has_player": True},
         ]
         spread_to_a_player_nation = any(
-            e.get("to_temperament") == "Player" for e in disease_spread_events
+            e.get("to_has_player") for e in disease_spread_events
         )
         assert spread_to_a_player_nation is True
 
     def test_spread_to_a_non_player_destination_is_not_flagged(self):
         disease_spread_events = [
-            {"from_id": "src1", "to_id": "dst1", "to_temperament": "Curious"},
+            {"from_id": "src1", "to_id": "dst1", "to_has_player": False},
         ]
         spread_to_a_player_nation = any(
-            e.get("to_temperament") == "Player" for e in disease_spread_events
+            e.get("to_has_player") for e in disease_spread_events
         )
         assert spread_to_a_player_nation is False

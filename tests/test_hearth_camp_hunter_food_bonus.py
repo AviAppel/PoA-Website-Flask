@@ -121,7 +121,7 @@ class TestHearthBonusEndToEnd:
 
     def _nation(self, districts):
         return {
-            "name": "TestHearthNation", "nomad_camp_type": "Hearth", "temperament": "Player",
+            "name": "TestHearthNation", "nomad_camp_type": "Hearth", "temperament": "Neutral",
             "jobs": {"hunter": 1}, "districts": districts, "money": 0,
             "primary_race": "", "primary_culture": "", "primary_religion": "", "modifiers": [],
         }

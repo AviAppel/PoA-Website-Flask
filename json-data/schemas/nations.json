@@ -148,6 +148,13 @@
         },
         "default": []
       },
+      "has_player": {
+        "bsonType": "boolean",
+        "label": "Has Player",
+        "description": "Whether the nation has a real player, via a ruling character's linked player or this nation's own Direct Players",
+        "calculated": true,
+        "hidden": true
+      },
       "ruler_artifact_slots": {
         "bsonType": "number",
         "label": "Ruler Artifact Slots",
@@ -180,7 +187,6 @@
         "description": "The nation's level of stability",
         "default": "Neutral",
         "enum": [
-          "Player",
           "Neutral",
           "Welcoming",
           "Aggressive",

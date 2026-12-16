@@ -4786,7 +4786,7 @@ def ai_decision_tick(old_nation, new_nation, schema, pending_tiles=None, world_c
     actual flow. Split out so the exact same decision logic can run a
     second time, post-trade, from ai_market_matching_tick (see
     _run_ai_decision_pass's own docstring)."""
-    if old_nation.get("temperament", "Player") == "Player":
+    if old_nation.get("has_player"):
         return ""
     return _run_ai_decision_pass(old_nation, new_nation, schema, pending_tiles=pending_tiles,
                                   world_city_coords=world_city_coords)
@@ -5114,7 +5114,7 @@ def _run_ai_market_matching(old_nations, new_nations, log_lines):
     buy_orders  = []
     sell_orders = []
     for idx, nation in enumerate(new_nations):
-        if nation.get("temperament", "Player") == "Player":
+        if nation.get("has_player"):
             continue
         for didx, desire in enumerate(nation.get("resource_desires", [])):
             qty = desire.get("quantity", 0)

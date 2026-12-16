@@ -124,7 +124,7 @@
 						{% for ruler in linked_objects["rulers"] %}<a href="/characters/item/{{ ruler.name }}">{{ ruler.name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
 					{% endif %}
 					{% if user_is_owner or visibility_bypassed or visibility_level >= nation_field_tier("government_type") %} · {{ pf(nation.government_type, pn.get("government_type")) }}{% endif %}
-					{% if user_is_owner or visibility_bypassed or visibility_level >= nation_field_tier("temperament") %} · {{ pf(nation.temperament, pn.get("temperament")) }}{% endif %}
+					{% if not nation.get('has_player') and (user_is_owner or visibility_bypassed or visibility_level >= nation_field_tier("temperament")) %} · {{ pf(nation.temperament, pn.get("temperament")) }}{% endif %}
 				</div>
 			</div>
 		</div>
@@ -224,7 +224,7 @@
 			{{ form.csrf_token }}
 	{% endif %}
 	<div class="expandable-sections">
-	{% if visibility_bypassed and nation.get('temperament', 'Player') != 'Player' %}
+	{% if visibility_bypassed and not nation.get('has_player') %}
 	<div class="tab-panel active surface-card" data-tab="overview" style="margin:16px 28px;">
 		<div style="display:flex;align-items:baseline;gap:0.75rem;margin-bottom:0.5rem;">
 			<h3 style="margin:0;">RP Mod Notes</h3>
@@ -238,7 +238,7 @@
 	</div>
 	{% endif %}
 
-	{% if (visibility_level >= nation_field_tier("ai_state") or visibility_bypassed) and nation.get('temperament', 'Player') != 'Player' %}
+	{% if (visibility_level >= nation_field_tier("ai_state") or visibility_bypassed) and not nation.get('has_player') %}
 	{% set ai_goal = (nation.get('ai_state') or {}).get('strategic_goal') or {} %}
 	{% set ai_plan = (nation.get('ai_state') or {}).get('planned_district') or {} %}
 	{% set ai_mech_rps = (nation.get('ai_state') or {}).get('mech_rps') or [] %}
@@ -296,7 +296,7 @@
 							<dt>{{ schema.properties.pop_loss_chance.label }}</dt><dd>{{ (nation.pop_loss_chance * 100)|int }}%</dd>
 						{% endif %}
 						<dt>{{ form.origin.label.text }}</dt><dd>{{ form.origin(class="form-control") }}</dd>
-						{% if visibility_bypassed or visibility_level >= nation_field_tier("temperament") %}
+						{% if not nation.get('has_player') and (visibility_bypassed or visibility_level >= nation_field_tier("temperament")) %}
 							<dt>{{ form.temperament.label.text }}</dt><dd>{{ form.temperament(class="form-control") }}</dd>
 						{% else %}
 							<input type="hidden" name="temperament" value="{{ nation.temperament }}">
@@ -322,7 +322,7 @@
 						{{ kv(schema.properties.pop_loss_chance.label, pf_pct(nation.pop_loss_chance, pn.get("pop_loss_chance"))) }}
 					{% endif %}
 					{{ kv(schema.properties.origin.label, pf(nation.origin, pn.get("origin"))) }}
-					{% if visibility_bypassed or visibility_level >= nation_field_tier("temperament") %}
+					{% if not nation.get('has_player') and (visibility_bypassed or visibility_level >= nation_field_tier("temperament")) %}
 						{{ kv(schema.properties.temperament.label, pf(nation.temperament, pn.get("temperament"))) }}
 					{% endif %}
 				</dl>
@@ -406,7 +406,7 @@
 					<label for="{{ form.notes.id }}" style="display:block;margin-bottom:4px;color:var(--text-dim);">{{ form.notes.label.text }}</label>
 					{{ form.notes(class="form-control") }}
 				</div>
-				{% if visibility_bypassed and nation.get('temperament', 'Player') != 'Player' %}
+				{% if visibility_bypassed and not nation.get('has_player') %}
 				<div style="border-top:1px solid var(--border);padding-top:10px;margin-top:10px;">
 					<label for="{{ form.rp_mod_notes.id }}" style="display:block;margin-bottom:4px;color:var(--pos);">
 						{{ form.rp_mod_notes.label.text }}
@@ -728,7 +728,9 @@
 												{% endfor %}
 											{% endif %}
 										</td>
-										{% if user_is_owner or visibility_bypassed or visibility_level >= nation_field_tier("temperament") %}
+										{% if vassal.get("has_player") %}
+											<td>Player</td>
+										{% elif user_is_owner or visibility_bypassed or visibility_level >= nation_field_tier("temperament") %}
 											<td>{{ vassal.get("temperament", "Unknown") }}</td>
 										{% else %}
 											<td>Hidden</td>
@@ -776,7 +778,9 @@
 									<td>{{ relation.get("pact_type", "None") }}</td>
 									<td>
 										{% if relation.get("pact_type", "None") in ["Defensive Pact", "Military Alliance"] %}
-											{% if user_is_owner or visibility_bypassed or visibility_level >= nation_field_tier("temperament") %}
+											{% if relation['linked_objects'].get('nation_2', {}).get('has_player') %}
+												Player
+											{% elif user_is_owner or visibility_bypassed or visibility_level >= nation_field_tier("temperament") %}
 												{{ relation['linked_objects'].get('nation_2', {}).get('temperament', 'None') }}
 											{% else %}
 												Hidden
@@ -802,7 +806,9 @@
 									<td>{{ relation.get("pact_type", "None") }}</td>
 									<td>
 										{% if relation.get("pact_type", "None") in ["Defensive Pact", "Military Alliance"] %}
-											{% if user_is_owner or visibility_bypassed or visibility_level >= nation_field_tier("temperament") %}
+											{% if relation['linked_objects'].get('nation_1', {}).get('has_player') %}
+												Player
+											{% elif user_is_owner or visibility_bypassed or visibility_level >= nation_field_tier("temperament") %}
 												{{ relation['linked_objects'].get('nation_1', {}).get('temperament', 'None') }}
 											{% else %}
 												Hidden

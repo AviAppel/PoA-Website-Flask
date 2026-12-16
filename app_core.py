@@ -258,6 +258,7 @@ def ensure_mongo_indexes():
             [("session_number", ASCENDING)],
         ],
         "mrp_defs": [[("key", ASCENDING)]],
+        "suggestions": [[("status", ASCENDING), ("created_at", DESCENDING)]],
     }
 
     for collection_name, specs in index_specs.items():
@@ -317,10 +318,9 @@ json_data = {"general_resources": [
         "pops_per_district_slot": 10
 }
 
-temperament_enum = ["Player", "Neutral", "Welcoming", "Aggressive", "Withdrawn", "Curious", "Supremacist", "Zealous"]
+temperament_enum = ["Neutral", "Welcoming", "Aggressive", "Withdrawn", "Curious", "Supremacist", "Zealous"]
 
 base_temperament_odds = {
-    "Player": 0,
     "Neutral": 0.15,
     "Welcoming": 0.2,
     "Aggressive": 0.2,
@@ -331,18 +331,18 @@ base_temperament_odds = {
 }
 
 cultural_trait_temperament_modifiers = {
-    "Absolutist": {"Player": 0, "Neutral": 0, "Welcoming": -0.05, "Aggressive": 0, "Withdrawn": 0, "Curious": -0.05, "Supremacist": 0.1, "Zealous": 0},
-    "Communalist": {"Player": 0, "Neutral": -0.05, "Welcoming": 0.05, "Aggressive": 0, "Withdrawn": 0.05, "Curious": -0.05, "Supremacist": 0, "Zealous": 0},
-    "Egalitarian": {"Player": 0, "Neutral": 0, "Welcoming": 0.05, "Aggressive": 0.05, "Withdrawn": -0.05, "Curious": 0, "Supremacist": -0.05, "Zealous": 0},
-    "Individualist": {"Player": 0, "Neutral": 0, "Welcoming": 0, "Aggressive": 0, "Withdrawn": 0.05, "Curious": 0.05, "Supremacist": -0.05, "Zealous": -0.05},
-    "Isolationist": {"Player": 0, "Neutral": -0.05, "Welcoming": 0, "Aggressive": 0, "Withdrawn": 0.2, "Curious": -0.05, "Supremacist": -0.05, "Zealous": -0.05},
-    "Mercantilist": {"Player": 0, "Neutral": 0, "Welcoming": 0.09, "Aggressive": -0.09, "Withdrawn": -0.09, "Curious": 0.09, "Supremacist": 0, "Zealous": 0},
-    "Militarist": {"Player": 0, "Neutral": -0.06, "Welcoming": -0.09, "Aggressive": 0.11, "Withdrawn": -0.06, "Curious": 0, "Supremacist": 0.05, "Zealous": 0.05},
-    "Pacifist": {"Player": 0, "Neutral": -0.05, "Welcoming": 0.09, "Aggressive": -0.09, "Withdrawn": 0, "Curious": 0, "Supremacist": 0, "Zealous": 0},
-    "Progressive": {"Player": 0, "Neutral": -0.05, "Welcoming": 0, "Aggressive": 0, "Withdrawn": -0.05, "Curious": 0.1, "Supremacist": 0, "Zealous": 0},
-    "Secular": {"Player": 0, "Neutral": -0.05, "Welcoming": 0.04, "Aggressive": 0, "Withdrawn": 0, "Curious": 0.06, "Supremacist": 0.04, "Zealous": -0.09},
-    "Spiritualist": {"Player": 0, "Neutral": -0.05, "Welcoming": 0, "Aggressive": 0, "Withdrawn": 0, "Curious": -0.05, "Supremacist": 0, "Zealous": 0.1},
-    "Traditionalist": {"Player": 0, "Neutral": 0, "Welcoming": 0, "Aggressive": 0, "Withdrawn": 0, "Curious": -0.09, "Supremacist": 0.05, "Zealous": 0.04}
+    "Absolutist": {"Neutral": 0, "Welcoming": -0.05, "Aggressive": 0, "Withdrawn": 0, "Curious": -0.05, "Supremacist": 0.1, "Zealous": 0},
+    "Communalist": {"Neutral": -0.05, "Welcoming": 0.05, "Aggressive": 0, "Withdrawn": 0.05, "Curious": -0.05, "Supremacist": 0, "Zealous": 0},
+    "Egalitarian": {"Neutral": 0, "Welcoming": 0.05, "Aggressive": 0.05, "Withdrawn": -0.05, "Curious": 0, "Supremacist": -0.05, "Zealous": 0},
+    "Individualist": {"Neutral": 0, "Welcoming": 0, "Aggressive": 0, "Withdrawn": 0.05, "Curious": 0.05, "Supremacist": -0.05, "Zealous": -0.05},
+    "Isolationist": {"Neutral": -0.05, "Welcoming": 0, "Aggressive": 0, "Withdrawn": 0.2, "Curious": -0.05, "Supremacist": -0.05, "Zealous": -0.05},
+    "Mercantilist": {"Neutral": 0, "Welcoming": 0.09, "Aggressive": -0.09, "Withdrawn": -0.09, "Curious": 0.09, "Supremacist": 0, "Zealous": 0},
+    "Militarist": {"Neutral": -0.06, "Welcoming": -0.09, "Aggressive": 0.11, "Withdrawn": -0.06, "Curious": 0, "Supremacist": 0.05, "Zealous": 0.05},
+    "Pacifist": {"Neutral": -0.05, "Welcoming": 0.09, "Aggressive": -0.09, "Withdrawn": 0, "Curious": 0, "Supremacist": 0, "Zealous": 0},
+    "Progressive": {"Neutral": -0.05, "Welcoming": 0, "Aggressive": 0, "Withdrawn": -0.05, "Curious": 0.1, "Supremacist": 0, "Zealous": 0},
+    "Secular": {"Neutral": -0.05, "Welcoming": 0.04, "Aggressive": 0, "Withdrawn": 0, "Curious": 0.06, "Supremacist": 0.04, "Zealous": -0.09},
+    "Spiritualist": {"Neutral": -0.05, "Welcoming": 0, "Aggressive": 0, "Withdrawn": 0, "Curious": -0.05, "Supremacist": 0, "Zealous": 0.1},
+    "Traditionalist": {"Neutral": 0, "Welcoming": 0, "Aggressive": 0, "Withdrawn": 0, "Curious": -0.09, "Supremacist": 0.05, "Zealous": 0.04}
 }
 
 character_stats = ["rulership", "cunning", "charisma", "prowess", "magic", "strategy"]

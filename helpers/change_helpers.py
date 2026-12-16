@@ -602,6 +602,43 @@ def _find_name_collision(target_collection, data_type, name, era=None, exclude_i
     return target_collection.find_one(query, session=session)
 
 
+# How long tick_status can show running=True with NO heartbeat movement at
+# all (current_item_updated_at, or failing that step_started_at/
+# tick_started_at) before is_tick_locked treats it as dead rather than
+# merely slow, and self-clears it. Three separate real incidents in two
+# weeks (2026-11-30 OOM, 2026-12-09 S3 upload hang, 2026-12-15 — stuck on
+# the very first archive batch for 14.5+ hours) all left this lock stuck
+# forever, since a true hang (vs. a clean failure) never reaches
+# _run_tick_guarded's except block that would otherwise clear it — every
+# one of those needed an admin to notice and hand-edit the database.
+# Sized well above any legitimate single-step gap seen in production: the
+# slowest known healthy step (a full-collection fetch) runs ~115s,
+# _log_tick_item_progress/_set_archive_progress both update at least every
+# ~10s-per-batch during normal operation, and even upload_to_s3's own hard
+# ceiling is 120s — 45 minutes with zero movement at all is unambiguously
+# stuck, not just a slow tick.
+TICK_STALE_AFTER_SECONDS = 45 * 60
+
+
+def _tick_heartbeat_age_seconds(doc):
+    """Seconds since the most recent heartbeat field on a tick_status doc,
+    or None if it has no timestamp to go on at all (never actually started
+    — shouldn't happen once running=True, but fail safe rather than treat
+    that as infinitely stale)."""
+    timestamps = [
+        doc.get("current_item_updated_at"),
+        doc.get("step_started_at"),
+        doc.get("tick_started_at"),
+    ]
+    timestamps = [t for t in timestamps if t is not None]
+    if not timestamps:
+        return None
+    latest = max(timestamps)
+    if latest.tzinfo is None:
+        latest = latest.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - latest).total_seconds()
+
+
 def is_tick_locked():
     """True while a session/era tick is currently running.
 
@@ -613,14 +650,50 @@ def is_tick_locked():
     also turning on the revert-warning banner at that same point (see
     _enable_revert_warning_after_tick).
 
+    Self-heals a genuinely hung tick (see TICK_STALE_AFTER_SECONDS) by
+    clearing the lock itself rather than requiring an admin to notice and
+    hand-edit tick_status — the actual game-data commit phase is always
+    long done by the time anything this stale could still be legitimately
+    running, so there is nothing left to protect by continuing to block
+    approvals.
+
     Requesting a change is never blocked by this; only approving one is,
     so a tick's own in-flight change queue never conflicts with itself.
     Always a fresh, uncached read: this gates a real action, unlike
     routes/base_routes.py's cached revert-warning/tick-lock banner checks,
     where a few seconds of staleness only affects display, not
     correctness."""
-    doc = mongo.db.tick_status.find_one({"_id": "current"}, {"running": 1})
-    return bool(doc and doc.get("running"))
+    doc = mongo.db.tick_status.find_one({"_id": "current"})
+    if not doc or not doc.get("running"):
+        return False
+
+    age = _tick_heartbeat_age_seconds(doc)
+    if age is None or age < TICK_STALE_AFTER_SECONDS:
+        return True
+
+    try:
+        mongo.db.tick_status.update_one(
+            {"_id": "current", "running": True},
+            {"$set": {
+                "running": False,
+                "last_finished_at": datetime.now(timezone.utc),
+                "last_result": (
+                    f"crashed (hung — no heartbeat movement for over "
+                    f"{TICK_STALE_AFTER_SECONDS // 60} minutes while stuck on "
+                    f"\"{doc.get('current_step', '?')}\""
+                    + (f" / {doc.get('current_item_label')}" if doc.get("current_item_label") else "")
+                    + "; auto-cleared by is_tick_locked. The compute+commit "
+                    "phase always finishes well before this, so no game data "
+                    "is at risk.)"
+                ),
+            }},
+        )
+    except Exception:
+        # Best-effort: if the self-heal write itself fails, fall through and
+        # report locked rather than risk reporting unlocked while the DB
+        # state actually still says running=True.
+        return True
+    return False
 
 
 # ---------------------------------------------------------------------------

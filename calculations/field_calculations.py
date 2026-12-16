@@ -226,18 +226,31 @@ def _build_nation_calc_cache(target):
 
     highest_ruler_charisma = 0
     ruler_ids = []
+    has_player_ruler = False
     char_schema = category_data.get("characters", {}).get("schema")
     if char_schema and target_id:
         for ruler in category_data["characters"]["database"].find(
             {"ruling_nation_org": target_id},
             {"name": 1, "modifiers": 1, "positive_titles": 1, "negative_titles": 1,
-             "strengths": 1, "weaknesses": 1, "age_status": 1, "charisma_cap": 1},
+             "strengths": 1, "weaknesses": 1, "age_status": 1, "charisma_cap": 1, "player": 1},
         ):
             ruler_ids.append(str(ruler["_id"]))
+            if ruler.get("player"):
+                has_player_ruler = True
             calc_ruler = calculate_all_fields(ruler, char_schema, "character")
             cha = calc_ruler.get("charisma", 0)
             if cha > highest_ruler_charisma:
                 highest_ruler_charisma = cha
+
+    # Same two conditions routes/admin_tool_routes.py's _get_player_nation_ids
+    # already used to tell AI-diagnostic tools which nations have a real
+    # player: a ruling character with a linked player account, or this
+    # nation's own "players" array (direct player attribution without a
+    # ruling character). Computed here -- rather than kept as a manually-set
+    # flag -- so it's always correct and so the game-wide "Player" sentinel
+    # that used to live inside temperament (see temperament_tick) can be
+    # removed entirely without losing this information.
+    has_player = has_player_ruler or bool(target.get("players"))
 
     from helpers.disease_helpers import infection_counts_from_pops
 
@@ -271,6 +284,7 @@ def _build_nation_calc_cache(target):
         "highest_ruler_charisma": highest_ruler_charisma,
         "district_node_map": district_node_map,
         "ruler_ids": ruler_ids,
+        "has_player": has_player,
     }
 
 def calculate_all_fields(target, schema, target_data_type, return_breakdowns=False, instrumentation=None):
@@ -922,6 +936,7 @@ def calculate_all_fields(target, schema, target_data_type, return_breakdowns=Fal
         _etypes = (target.get("_calc_cache") or {}).get("effective_territory_types")
         if _etypes is not None:
             calculated_values["effective_territory_types"] = _etypes
+        calculated_values["has_player"] = bool((target.get("_calc_cache") or {}).get("has_player"))
 
         # Must run after resource_excess (net production) is finalized above —
         # karma is based on projected post-tick storage, not current storage.
@@ -4711,7 +4726,7 @@ def calculate_karma_from_negative_stockpiles(target, overall_total_modifiers, ca
     modifier_totals — the karma field's own compute_field call already ran by
     this point, so karma is explicitly recomputed here to pick up the change.
     """
-    if target.get("temperament", "None") != "Player":  # Only apply to player nations
+    if not target.get("has_player"):  # Only apply to player nations
         return
 
     resource_excess = calculated_values.get("resource_excess", {}) or {}
@@ -5451,7 +5466,7 @@ def _build_computed_contributions(
     # >= 0) or show nothing at all for a nation about to go negative from bad
     # net production this session (current >= 0, projected < 0) even though
     # the real karma value already reflects that penalty.
-    if target.get("temperament", "None") == "Player":
+    if target.get("has_player"):
         storage = target.get("resource_storage") or {}
         resource_excess = calculated_values.get("resource_excess", {}) or {}
         for resource in json_data.get("general_resources", []) + json_data.get("unique_resources", []):

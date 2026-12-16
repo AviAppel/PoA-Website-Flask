@@ -839,7 +839,7 @@ def ai_mech_rp_tick(old_nation, new_nation, schema, pending=None):
     immediate commit here was corrupting both its own and other entities'
     later commits within the same tick.
     """
-    if old_nation.get("temperament", "Player") == "Player":
+    if old_nation.get("has_player"):
         return ""
 
     try:

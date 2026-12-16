@@ -1,0 +1,58 @@
+{% extends "layout.html" %}
+
+{% block content %}
+<div class="container mt-4">
+    <h1>Discord Suggestions</h1>
+    <p class="text-muted mb-3">
+        Bug reports and feature requests consolidated from the Discord bug/feature-request forums by
+        <code>scripts/scan_discord_suggestions.py</code>. "Investigate" isn't wired up yet (coming in a later phase).
+    </p>
+
+    <form method="GET" class="mb-3 d-flex gap-2 align-items-center">
+        <label for="status" class="form-label mb-0">Status:</label>
+        <select name="status" id="status" class="form-select" style="max-width: 260px;" onchange="this.form.submit()">
+            <option value="All" {% if status_filter == 'All' %}selected{% endif %}>All</option>
+            {% for s in statuses %}
+            <option value="{{ s }}" {% if status_filter == s %}selected{% endif %}>{{ s }}</option>
+            {% endfor %}
+        </select>
+    </form>
+
+    <table class="table table-striped table-hover">
+        <thead>
+            <tr>
+                <th>Category</th>
+                <th>Title</th>
+                <th>Description</th>
+                <th>Status</th>
+                <th>Threads</th>
+                <th>Created</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+        {% for s in suggestions %}
+        <tr>
+            <td>{{ s.category }}</td>
+            <td>{{ s.title }}</td>
+            <td style="max-width: 360px;">{{ s.description|truncate(160) }}</td>
+            <td>{{ s.status }}</td>
+            <td>{{ (s.source_thread_ids or [])|length }}</td>
+            <td>{{ s.created_at.strftime('%Y-%m-%d %H:%M') if s.created_at else '—' }}</td>
+            <td class="d-flex gap-1">
+                <a href="{{ url_for('admin_tool_routes.edit_suggestion', suggestion_id=s._id) }}" class="btn btn-sm btn-primary">Edit</a>
+                <button type="button" class="btn btn-sm btn-secondary" disabled title="Coming in a later phase">Investigate</button>
+                <form method="POST" action="{{ url_for('admin_tool_routes.reject_suggestion', suggestion_id=s._id) }}"
+                      onsubmit="return confirm('Reject this suggestion?')">
+                    <input type="hidden" name="status_filter" value="{{ status_filter }}">
+                    <button type="submit" class="btn btn-sm btn-danger">Reject</button>
+                </form>
+            </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" class="text-muted">No suggestions in this status.</td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

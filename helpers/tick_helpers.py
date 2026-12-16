@@ -698,22 +698,22 @@ def _character_tick_is_player_relevant(character, nation_db):
         return True
     try:
         ruled_nation = nation_db.find_one(
-            {"_id": ObjectId(ruling_org_id)}, {"temperament": 1, "overlord": 1}
+            {"_id": ObjectId(ruling_org_id)}, {"has_player": 1, "overlord": 1}
         )
     except Exception:
         return True
     if not ruled_nation:
         return True  # ruling_nation_org points to a merchant/mercenary, not a nation
-    if ruled_nation.get("temperament") == "Player":
+    if ruled_nation.get("has_player"):
         return True
     overlord_id = ruled_nation.get("overlord")
     if not overlord_id:
         return True  # an AI nation with no overlord at all isn't "a player's vassal"
     try:
-        overlord = nation_db.find_one({"_id": ObjectId(overlord_id)}, {"temperament": 1})
+        overlord = nation_db.find_one({"_id": ObjectId(overlord_id)}, {"has_player": 1})
     except Exception:
         return True
-    return not (overlord and overlord.get("temperament") == "Player")
+    return not (overlord and overlord.get("has_player"))
 
 
 def tick(form_data):
@@ -1082,12 +1082,12 @@ def tick(form_data):
             if _in_stasis(old_nations[i]) or _undead_horde_tick_blocked(old_nations[i], ""):
                 new_nations[i]["resource_desires"] = []
 
-        # Accumulates {"from_id", "to_id", "to_temperament"} entries appended
+        # Accumulates {"from_id", "to_id", "to_has_player"} entries appended
         # by pop_flee_tick (see _FLEE_EVENT_AWARE_TICK_FUNCTIONS) — lets the
         # player_tick_summary check below see the DESTINATION nation's
-        # temperament, not just the source nation this dispatch call was
-        # made for, so a pop fleeing INTO a player nation from an AI source
-        # is caught too, not just fleeing out of one.
+        # has_player status, not just the source nation this dispatch call
+        # was made for, so a pop fleeing INTO a player nation from an AI
+        # source is caught too, not just fleeing out of one.
         flee_events = []
         # Same idea for a disease spreading externally FROM the nation being
         # processed (see nation_disease_spread_tick /
@@ -1220,20 +1220,20 @@ def tick(form_data):
                                 _seen_mention_ids.add(nid)
                                 _mention_nations.append(n)
 
-                        if old_nations[i].get("temperament", "None") == "Player":
+                        if old_nations[i].get("has_player"):
                             _queue_mention_nation(old_nations[i])
                         for _e in flee_events[_flee_events_before:]:
-                            if _e.get("to_temperament") == "Player":
+                            if _e.get("to_has_player"):
                                 _queue_mention_nation(old_nations_by_id.get(_e.get("to_id")))
                         for _e in disease_spread_events[_disease_spread_events_before:]:
-                            if _e.get("to_temperament") == "Player":
+                            if _e.get("to_has_player"):
                                 _queue_mention_nation(old_nations_by_id.get(_e.get("to_id")))
                         if tick_function_label in VASSAL_SPECIFIC_NATION_TICK_FUNCTIONS and old_nations[i].get("overlord", "None") != "None":
                             try:
                                 _overlord_doc = nation_db.find_one({"_id": ObjectId(old_nations[i]["overlord"])})
                             except Exception:
                                 _overlord_doc = None
-                            if _overlord_doc and _overlord_doc.get("temperament", "None") == "Player":
+                            if _overlord_doc and _overlord_doc.get("has_player"):
                                 _queue_mention_nation(_overlord_doc)
 
                         if _mention_nations:
@@ -2826,7 +2826,7 @@ def isolated_diplo_stance_tick(old_nation, new_nation, schema):
         return f"{old_nation.get('name', 'Unknown')} has had the stability gain chance modifier from their Isolated diplomatic stance increased from 0 to {gain_rate}.\n"
 
 def ai_resource_desire_tick(old_nation, new_nation, schema):
-    if old_nation.get("temperament", "None") == "Player":
+    if old_nation.get("has_player"):
         return ""
     general_resources = [resource["key"] for resource in json_data["general_resources"]]
     unique_resources = [resource["key"] for resource in json_data["unique_resources"]]
@@ -2892,7 +2892,7 @@ def nation_income_tick(old_nation, new_nation, schema):
             old_nation.get("nation_resource_capacity", {}).get(resource, 0)
         )
 
-    if old_nation.get("temperament") != "Player":
+    if not old_nation.get("has_player"):
         return ""
     name = old_nation.get("name", "Unknown")
     lines = [f"{name}: +{money_income} gold -> {new_nation['money']}"]
@@ -3417,7 +3417,7 @@ def ai_vassal_concessions_payment_tick(old_nations, new_nations, schema):
         if overlord_idx is None:
             continue
         old_overlord = old_nations[overlord_idx]
-        if old_overlord.get("temperament", "Player") == "Player":
+        if old_overlord.get("has_player"):
             continue
         new_overlord = new_nations[overlord_idx]
 
@@ -3624,14 +3624,14 @@ def nation_disease_spread_tick(old_nation, new_nation, schema, disease_spread_ev
     automatic civil war that splits the infected pops into a breakaway nation.
 
     `disease_spread_events`: optional list this appends
-    {"from_id", "to_id", "to_temperament"} to whenever the disease spreads
+    {"from_id", "to_id", "to_has_player"} to whenever the disease spreads
     EXTERNALLY to another nation — mirrors pop_flee_tick's flee_events. This
     tick function is dispatched once per SOURCE nation (old_nation), so
     without this, whether the result text lands in player_tick_summary
-    depended only on the source nation's own temperament — a disease
+    depended only on the source nation's own has_player status — a disease
     spreading from an AI nation onto a player nation's pop was silently
     dropped from that player's summary (confirmed live: "Vampirism has
-    spread from The United Valley to Taika" — Taika is a Player nation,
+    spread from The United Valley to Taika" — Taika is a player nation,
     The United Valley is not — appeared only in full_tick_summary, never
     in player_tick_summary).
 
@@ -3704,7 +3704,7 @@ def nation_disease_spread_tick(old_nation, new_nation, schema, disease_spread_ev
                         disease_spread_events.append({
                             "from_id": nation_id,
                             "to_id": str(ext_target.get("_id", "")),
-                            "to_temperament": ext_target.get("temperament", "None"),
+                            "to_has_player": bool(ext_target.get("has_player")),
                         })
                     result += (
                         f"{disease_name} has spread from {nation_name} to "
@@ -4067,8 +4067,8 @@ def disease_job_death_tick(_old_nations, _new_nations, _schema, pending=None):
     pair for tick()'s usual player-attribution check to key off of. Instead,
     player_result is built directly here — the same breakdown lines as
     full_result, but with each disease's nation breakdown (and death count)
-    restricted to nations currently temperament=="Player", and omitted
-    entirely for a disease that killed no player nation's pops this tick.
+    restricted to nations with has_player==True, and omitted entirely for
+    a disease that killed no player nation's pops this tick.
     Mirrors nation_tech_tick's (full_result, windfall_result) split."""
     result = ""
     player_result = ""
@@ -4133,7 +4133,7 @@ def disease_job_death_tick(_old_nations, _new_nations, _schema, pending=None):
             # nation's pop loss was effectively invisible in the tick
             # summary, discoverable only by manually diffing pop counts.
             nation_names = {}
-            nation_temperaments = {}
+            nation_has_player = {}
             nation_object_ids = []
             for nid_str in died_by_nation_id:
                 try:
@@ -4142,11 +4142,11 @@ def disease_job_death_tick(_old_nations, _new_nations, _schema, pending=None):
                     continue
             if nation_object_ids:
                 for n in mongo.db.nations.find(
-                    {"_id": {"$in": nation_object_ids}}, {"name": 1, "temperament": 1}
+                    {"_id": {"$in": nation_object_ids}}, {"name": 1, "has_player": 1}
                 ):
                     nid = str(n["_id"])
                     nation_names[nid] = n.get("name", "Unknown")
-                    nation_temperaments[nid] = n.get("temperament", "None")
+                    nation_has_player[nid] = bool(n.get("has_player"))
             breakdown = ", ".join(
                 f"{nation_names.get(nid, 'Unknown Nation')}: {count}"
                 for nid, count in died_by_nation_id.items()
@@ -4155,7 +4155,7 @@ def disease_job_death_tick(_old_nations, _new_nations, _schema, pending=None):
 
             player_died_by_nation_id = {
                 nid: count for nid, count in died_by_nation_id.items()
-                if nation_temperaments.get(nid) == "Player"
+                if nation_has_player.get(nid)
             }
             if player_died_by_nation_id:
                 player_died = sum(player_died_by_nation_id.values())
@@ -4185,7 +4185,7 @@ def _forced_flee_destination_for_region(region_id):
         if mod.get("modifier_type") == "forced_flee_destination":
             target_name = mod.get("target_value", "")
             if target_name:
-                return mongo.db.nations.find_one({"name": target_name}, {"_id": 1, "name": 1, "temperament": 1})
+                return mongo.db.nations.find_one({"name": target_name}, {"_id": 1, "name": 1, "has_player": 1})
     return None
 
 def pop_flee_tick(old_nation, new_nation, schema, pending=None, flee_events=None):
@@ -4194,11 +4194,11 @@ def pop_flee_tick(old_nation, new_nation, schema, pending=None, flee_events=None
     Forced Flee Destination modifier, in which case it always goes there.
 
     When flee_events (a list) is given, a successful flee appends
-    {"from_id": ..., "to_id": ..., "to_temperament": ...} to it — this is
+    {"from_id": ..., "to_id": ..., "to_has_player": ...} to it — this is
     how tick()'s player_tick_summary attribution learns the DESTINATION
-    nation's temperament, since fleeing INTO a player nation from an AI
-    source is just as relevant to the player audience as fleeing OUT of one,
-    but the outer loop only ever sees old_nation (the source) directly.
+    nation's has_player status, since fleeing INTO a player nation from an
+    AI source is just as relevant to the player audience as fleeing OUT of
+    one, but the outer loop only ever sees old_nation (the source) directly.
     """
     pop_count   = old_nation.get("pop_count", 0)
     eff_cap     = old_nation.get("effective_pop_capacity", 0)
@@ -4226,7 +4226,7 @@ def pop_flee_tick(old_nation, new_nation, schema, pending=None, flee_events=None
                     "_id": {"$ne": old_nation["_id"]},
                     "citizenship_stance": {"$ne": "Closed"},
                 },
-                {"_id": 1, "name": 1, "temperament": 1},
+                {"_id": 1, "name": 1, "has_player": 1},
             ))
         except Exception:
             return ""
@@ -4275,7 +4275,7 @@ def pop_flee_tick(old_nation, new_nation, schema, pending=None, flee_events=None
         flee_events.append({
             "from_id": str(old_nation["_id"]),
             "to_id": str(destination["_id"]),
-            "to_temperament": destination.get("temperament"),
+            "to_has_player": bool(destination.get("has_player")),
         })
     return (
         f"A pop fled from {old_nation.get('name', 'Unknown')} "
@@ -4283,7 +4283,7 @@ def pop_flee_tick(old_nation, new_nation, schema, pending=None, flee_events=None
     )
 
 def temperament_tick(old_nation, new_nation, schema):
-    if old_nation.get("temperament", "None") == "Player":
+    if old_nation.get("has_player"):
         return ""
     result = ""
     sessions_since_temperament_change = old_nation.get("sessions_since_temperament_change", 1)
@@ -4361,7 +4361,7 @@ def reset_rolling_karma_to_zero(old_nation, new_nation, schema):
     return ""
 
 def reset_all_temperaments(old_nation, new_nation, schema):
-    if old_nation.get("temperament", "None") == "Player":
+    if old_nation.get("has_player"):
         return ""
     result = ""
     try :
@@ -4576,9 +4576,9 @@ def ai_duplicate_building_cleanup_tick(old_nation, new_nation, schema, pending_t
     copy is on land (cities have no per-type terrain requirement of their
     own, but are always land-only).
 
-    Player nations are untouched (temperament == "Player" gate, same
-    convention as ai_decision_tick)."""
-    if old_nation.get("temperament", "Player") == "Player":
+    Player nations are untouched (has_player gate, same convention as
+    ai_decision_tick)."""
+    if old_nation.get("has_player"):
         return ""
 
     result = ""
@@ -4860,7 +4860,7 @@ def era_ai_resource_grant_tick(old_nation, new_nation, schema):
     (calibrated so 15 pops ≈ a small player's refund total; 5-pop nations get ~0.33×,
     30-pop nations get ~2×).  Distribution is skewed by terrain composition and nodes.
     """
-    if old_nation.get("temperament", "Player") == "Player":
+    if old_nation.get("has_player"):
         return ""
 
     pop_count = max(1, int(old_nation.get("pop_count", 0) or 0))

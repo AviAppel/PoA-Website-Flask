@@ -1,4 +1,5 @@
 import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from bson import json_util
 from app_core import mongo, upload_to_s3, _S3_SMALL_FILE_UPLOAD_TIMEOUT_SECONDS
@@ -47,6 +48,59 @@ _ARCHIVE_MAX_DOCS_PER_RUN = 2000
 # already uploaded and deleted).
 _ARCHIVE_BATCH_SIZE = 250
 
+# Hard wall-clock ceilings for the individual Mongo calls in this module
+# that had no timeout at all before 2026-12-15: the per-batch find and
+# delete_many, and the one-time migration update_many. pymongo's own
+# socketTimeoutMS (180s, see app_core.py's MongoClient config) bounds a
+# single socket read/write, but the 2026-12-15 incident hung for 14.5+
+# hours on batch 1/8 with no exception ever raised -- stuck earlier in the
+# run than the 2026-12-09 S3-upload incident, which turned out to be a
+# stuck worker thread/future inside boto3's TransferManager rather than a
+# plain socket hang (see app_core.upload_to_s3's own comment). Given the
+# driver can apparently wedge the same way, these calls get the identical
+# ThreadPoolExecutor + future.result(timeout=...) hard ceiling, one layer
+# below socketTimeoutMS, so a genuinely-stuck call fails cleanly and
+# visibly (propagating out of archive_old_changes into _run_tick_guarded's
+# except block, which classifies and reports it) instead of pinning the
+# tick's background thread -- and tick_status.running -- indefinitely.
+#
+# Two tiers: the per-batch calls only ever touch <= _ARCHIVE_BATCH_SIZE
+# documents, so 90s is already generous; the backlog id scan and the
+# migration update_many can legitimately touch the whole collection, so
+# they get a longer ceiling matching the backlog scan's own existing
+# max_time_ms server-side budget below.
+_MONGO_BATCH_CALL_TIMEOUT_SECONDS = 90
+_MONGO_UNBOUNDED_CALL_TIMEOUT_SECONDS = 300
+
+
+def _run_with_timeout(label, timeout_seconds, func, *args, **kwargs):
+    """Run one blocking Mongo call with a hard wall-clock ceiling,
+    recording `label` as the archive-progress heartbeat first.
+
+    This is the actual payoff for future incidents: if this hangs again,
+    tick_status.last_result will name the exact call that was in flight
+    (e.g. "archiving batch 1/8: deleting 250 docs from MongoDB") instead of
+    only "stuck somewhere in Archiving Old Changes" -- which is as far as
+    the 2026-12-15 incident could ever be pinned down after the fact.
+
+    Deliberately not `with ThreadPoolExecutor(...)`: that blocks on exit
+    until the stuck worker finishes, defeating the point entirely.
+    shutdown(wait=False) lets this return as soon as the ceiling is hit;
+    the one leaked worker thread, if the call truly never returns, is
+    harmless and goes away on the next dyno restart (same trade-off
+    app_core.upload_to_s3 already makes).
+    """
+    _set_archive_progress(label)
+    executor = ThreadPoolExecutor(max_workers=1)
+    try:
+        future = executor.submit(func, *args, **kwargs)
+        try:
+            return future.result(timeout=timeout_seconds)
+        except TimeoutError:
+            raise TimeoutError(f"{label} did not finish within {timeout_seconds} seconds")
+    finally:
+        executor.shutdown(wait=False)
+
 
 def _set_archive_progress(label):
     """Best-effort heartbeat update so a hang inside this function shows
@@ -81,13 +135,15 @@ def archive_old_changes(current_session):
     # existing non-pending changes that predate this feature.  This means
     # they will survive ARCHIVE_AFTER_N_SESSIONS more ticks before being
     # archived rather than being swept up immediately.
-    mongo.db.changes.update_many(
+    _run_with_timeout(
+        "stamping legacy changes with session_number",
+        _MONGO_UNBOUNDED_CALL_TIMEOUT_SECONDS,
+        mongo.db.changes.update_many,
         {"status": {"$ne": "Pending"}, "session_number": {"$exists": False}},
-        {"$set": {"session_number": current_session - 1}}
+        {"$set": {"session_number": current_session - 1}},
     )
 
     cutoff = current_session - ARCHIVE_AFTER_N_SESSIONS
-    _set_archive_progress("reading backlog from MongoDB")
     # Projected to _id only: this read's whole job is deciding WHICH
     # documents are eligible, not fetching their (potentially large) full
     # before/after bodies — that happens per-batch below instead, so this
@@ -107,9 +163,14 @@ def archive_old_changes(current_session):
     # materializing the result (that's what the _id-only projection and
     # the per-batch loop below are for) — conflating the two is what let
     # the 2026-11-30 OOM happen even with this already in place.
-    ids = [d["_id"] for d in mongo.db.changes.find(
-        {"status": {"$ne": "Pending"}, "session_number": {"$lt": cutoff}}, {"_id": 1},
-    ).sort("session_number", 1).limit(_ARCHIVE_MAX_DOCS_PER_RUN).allow_disk_use(True).max_time_ms(300000)]
+    def _fetch_eligible_ids():
+        return [d["_id"] for d in mongo.db.changes.find(
+            {"status": {"$ne": "Pending"}, "session_number": {"$lt": cutoff}}, {"_id": 1},
+        ).sort("session_number", 1).limit(_ARCHIVE_MAX_DOCS_PER_RUN).allow_disk_use(True).max_time_ms(300000)]
+
+    ids = _run_with_timeout(
+        "reading backlog from MongoDB", _MONGO_UNBOUNDED_CALL_TIMEOUT_SECONDS, _fetch_eligible_ids,
+    )
     if not ids:
         return "No changes to archive."
 
@@ -122,11 +183,12 @@ def archive_old_changes(current_session):
     for start in range(0, len(ids), _ARCHIVE_BATCH_SIZE):
         batch_num += 1
         batch_ids = ids[start:start + _ARCHIVE_BATCH_SIZE]
-        _set_archive_progress(
+        docs = _run_with_timeout(
             f"archiving batch {batch_num}/{total_batches} "
-            f"({archived_total}/{len(ids)} changes done)"
+            f"({archived_total}/{len(ids)} changes done): reading from MongoDB",
+            _MONGO_BATCH_CALL_TIMEOUT_SECONDS,
+            lambda: list(mongo.db.changes.find({"_id": {"$in": batch_ids}})),
         )
-        docs = list(mongo.db.changes.find({"_id": {"$in": batch_ids}}))
         if not docs:
             continue
 
@@ -142,6 +204,7 @@ def archive_old_changes(current_session):
             f.write(json_util.dumps(docs, indent=2))
 
         s3_key = f"backups/{filename}"
+        _set_archive_progress(f"archiving batch {batch_num}/{total_batches}: uploading to S3")
         success, message = upload_to_s3(tmp_path, s3_key, timeout_seconds=_S3_SMALL_FILE_UPLOAD_TIMEOUT_SECONDS)
         os.remove(tmp_path)
 
@@ -153,7 +216,12 @@ def archive_old_changes(current_session):
             )
 
         doc_ids = [d["_id"] for d in docs]
-        mongo.db.changes.delete_many({"_id": {"$in": doc_ids}})
+        _run_with_timeout(
+            f"archiving batch {batch_num}/{total_batches}: deleting {len(doc_ids)} docs from MongoDB",
+            _MONGO_BATCH_CALL_TIMEOUT_SECONDS,
+            mongo.db.changes.delete_many,
+            {"_id": {"$in": doc_ids}},
+        )
         archived_total += len(docs)
         last_s3_key = s3_key
 

@@ -9,14 +9,14 @@
         "label": "Nation 1",
         "description": "The first nation of the relation",
         "collections": ["nations"],
-        "preview": ["name", "temperament"]
+        "preview": ["name", "temperament", "has_player"]
       },
       "nation_2": {
         "bsonType": "linked_object",
         "label": "Nation 2",
         "description": "The second nation of the relation",
         "collections": ["nations"],
-        "preview": ["name", "temperament"]
+        "preview": ["name", "temperament", "has_player"]
       },
       "relation": {
         "bsonType": "enum",

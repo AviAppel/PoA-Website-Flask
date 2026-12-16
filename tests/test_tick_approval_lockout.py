@@ -6,6 +6,7 @@ approve_change/force_approve_change must refuse and leave the change
 untouched. Requesting is a structurally separate, insert-only code path
 (request_change/system_request_change) that this lockout never touches.
 """
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 import mongomock
@@ -35,6 +36,82 @@ class TestIsTickLocked:
     def test_false_once_tick_status_running_is_false(self):
         test_db = mongomock.MongoClient()["poa_test"]
         test_db["tick_status"].insert_one({"_id": "current", "running": False})
+        with patch.object(ch, "mongo", _fake_mongo(test_db)):
+            assert ch.is_tick_locked() is False
+
+
+class TestIsTickLockedStaleHeartbeatSelfHeal:
+    """Regression for three real incidents in two weeks (2026-11-30,
+    2026-12-09, 2026-12-15) where a tick genuinely hung (never reached
+    _run_tick_guarded's except block, which is the only other place
+    tick_status.running gets cleared) and stayed stuck forever — each one
+    needed an admin to notice and hand-edit the database. is_tick_locked
+    now self-heals once the heartbeat has gone stale for long enough that
+    continuing to block approvals can no longer be protecting anything
+    real."""
+
+    def test_running_with_no_heartbeat_fields_at_all_stays_locked(self):
+        """Fail safe: a tick that only just started (or whose heartbeat
+        fields are missing for some other reason) must never be treated as
+        stale just because it has no timestamp to compare against yet."""
+        test_db = mongomock.MongoClient()["poa_test"]
+        test_db["tick_status"].insert_one({"_id": "current", "running": True})
+        with patch.object(ch, "mongo", _fake_mongo(test_db)):
+            assert ch.is_tick_locked() is True
+        assert test_db["tick_status"].find_one({"_id": "current"})["running"] is True
+
+    def test_recent_heartbeat_stays_locked(self):
+        test_db = mongomock.MongoClient()["poa_test"]
+        recent = datetime.now(timezone.utc) - timedelta(minutes=5)
+        test_db["tick_status"].insert_one({
+            "_id": "current", "running": True,
+            "current_item_updated_at": recent,
+        })
+        with patch.object(ch, "mongo", _fake_mongo(test_db)):
+            assert ch.is_tick_locked() is True
+
+    def test_stale_heartbeat_self_clears_and_unlocks(self):
+        test_db = mongomock.MongoClient()["poa_test"]
+        stale = datetime.now(timezone.utc) - timedelta(minutes=ch.TICK_STALE_AFTER_SECONDS // 60 + 5)
+        test_db["tick_status"].insert_one({
+            "_id": "current", "running": True,
+            "current_step": "Archiving Old Changes",
+            "current_item_label": "archiving batch 1/8 (0/2000 changes done)",
+            "current_item_updated_at": stale,
+        })
+        with patch.object(ch, "mongo", _fake_mongo(test_db)):
+            assert ch.is_tick_locked() is False
+
+        doc = test_db["tick_status"].find_one({"_id": "current"})
+        assert doc["running"] is False
+        assert "Archiving Old Changes" in doc["last_result"]
+        assert "archiving batch 1/8" in doc["last_result"]
+
+    def test_falls_back_to_step_started_at_when_no_item_heartbeat(self):
+        """A step with no per-item heartbeat of its own (most tick steps
+        only log current_step, not current_item_*) must still be judged by
+        step_started_at rather than looking permanently fresh."""
+        test_db = mongomock.MongoClient()["poa_test"]
+        stale = datetime.now(timezone.utc) - timedelta(minutes=ch.TICK_STALE_AFTER_SECONDS // 60 + 5)
+        test_db["tick_status"].insert_one({
+            "_id": "current", "running": True,
+            "current_step": "Some Step",
+            "step_started_at": stale,
+        })
+        with patch.object(ch, "mongo", _fake_mongo(test_db)):
+            assert ch.is_tick_locked() is False
+
+    def test_naive_datetime_heartbeat_is_handled(self):
+        """mongomock/real Mongo both commonly hand back naive datetimes
+        (UTC, no tzinfo) — the staleness comparison must not crash on one."""
+        test_db = mongomock.MongoClient()["poa_test"]
+        stale_naive = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(
+            minutes=ch.TICK_STALE_AFTER_SECONDS // 60 + 5
+        )
+        test_db["tick_status"].insert_one({
+            "_id": "current", "running": True,
+            "current_item_updated_at": stale_naive,
+        })
         with patch.object(ch, "mongo", _fake_mongo(test_db)):
             assert ch.is_tick_locked() is False
 

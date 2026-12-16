@@ -397,9 +397,9 @@ class _Tee:
 def _run(all_file, players_file):
     """Runs the NDP calculation once for every nation, teeing each nation's
     trace output (and the final summary table) to `all_file` always, and
-    additionally to `players_file` when that nation's temperament is
-    "Player" — so the two report files end up as an all-nations report and
-    a player-nations-only subset of the same run, without recalculating
+    additionally to `players_file` when that nation's has_player is True —
+    so the two report files end up as an all-nations report and a
+    player-nations-only subset of the same run, without recalculating
     anything twice."""
     load_dotenv(override=True)
     console = sys.stdout
@@ -411,7 +411,7 @@ def _run(all_file, players_file):
         for nation in nations:
             name = nation.get("name", "<Unnamed>")
             temperament = nation.get("temperament", "Unknown")
-            is_player = temperament == "Player"
+            is_player = bool(nation.get("has_player"))
             sys.stdout = _Tee(console, all_file, players_file) if is_player else _Tee(console, all_file)
 
             print(f"Calculating {name}")
@@ -470,6 +470,7 @@ def _run(all_file, players_file):
                     infrastructure_score,
                     military_score,
                     temperament,
+                    is_player,
                 )
             )
 
@@ -486,6 +487,7 @@ def _run(all_file, players_file):
             infrastructure_score,
             military_score,
             temperament,
+            is_player,
         ) in results:
             print(
                 f"{name}, {ndp:.2f}, {pop_count}, {vassal_count}, {wonder_count}, "
@@ -503,8 +505,9 @@ def _run(all_file, players_file):
             infrastructure_score,
             military_score,
             temperament,
+            is_player,
         ) in results:
-            if temperament != "Player":
+            if not is_player:
                 continue
             print(
                 f"{name}, {ndp:.2f}, {pop_count}, {vassal_count}, {wonder_count}, "
@@ -517,7 +520,7 @@ def _run(all_file, players_file):
 def main():
     """Run the NDP calculation, writing output to two timestamped report
     files under ndp_reports/: one covering all nations, and one restricted
-    to nations with temperament == "Player". Both are produced from a
+    to nations with has_player == True. Both are produced from a
     single calculation pass — nothing is computed twice."""
     output_dir = os.path.join(os.getcwd(), "ndp_reports")
     os.makedirs(output_dir, exist_ok=True)

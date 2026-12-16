@@ -161,7 +161,7 @@ def main():
         "cities": 1,
         "city_slots": 1,
         "modifiers": 1,
-        "temperament": 1,
+        "has_player": 1,
     }
     db = category_data["nations"]["database"]
     nations = list(db.find({}, projection).sort("name", 1))
@@ -170,15 +170,15 @@ def main():
     for nation in nations:
         name = nation.get("name", "<Unnamed>")
         avg, details = compute_infrastructure_average(nation)
-        results.append((name, avg, details, nation.get("temperament", "Unknown")))
+        results.append((name, avg, details, bool(nation.get("has_player"))))
 
     # Sort by average descending
     results.sort(key=lambda x: x[1], reverse=True)
 
     # Print per-nation results
     print("Nation Infrastructure Averages (including empty slots and wonders):")
-    for name, avg, details, temperament in results:
-        if temperament == "Player":
+    for name, avg, details, has_player in results:
+        if has_player:
             print(
                 f"- {name}: {avg:.2f}"
             )

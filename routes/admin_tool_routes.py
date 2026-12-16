@@ -4,7 +4,7 @@ from helpers.data_helpers import get_data_on_category
 from helpers.admin_tool_helpers import grow_all_population_async, roll_events_async, recalculate_all_items_async
 from app_core import category_data, mongo, json_data, temperament_enum, find_dict_in_list
 from helpers.data_item_view_helpers import build_item_view
-from pymongo import ASCENDING
+from pymongo import ASCENDING, DESCENDING
 from app_core import restore_mongodb_async
 from forms import form_generator
 from io import BytesIO
@@ -79,8 +79,8 @@ def karma_helper():
         "previous_karma": 1, "previous_rolling_karma": 1, "previous_temporary_karma": 1,
         "karma": 1, "rolling_karma": 1, "temporary_karma": 1,
     }
-    player_nations = list(db.find({"temperament": "Player"}, _karma_fields).sort("name", ASCENDING))
-    ai_nations = list(db.find({"temperament": {"$ne": "Player"}}, _karma_fields).sort("name", ASCENDING))
+    player_nations = list(db.find({"has_player": True}, _karma_fields).sort("name", ASCENDING))
+    ai_nations = list(db.find({"has_player": {"$ne": True}}, _karma_fields).sort("name", ASCENDING))
 
     return render_template("karma_helper.html",
                            player_nations=player_nations,
@@ -899,8 +899,12 @@ def temperament_overview():
     # (see temperament_overview.html). Fetching full nation documents pulled down
     # every nation's calculated fields for nothing, same anti-pattern already
     # found and fixed on the characters list/new-character pages.
+    # Player nations are excluded entirely — their temperament is never
+    # randomized (see temperament_tick/reset_all_temperaments), so including
+    # them here would just mix meaningless values into the AI distribution.
     nations = list(db.find(
-        {}, {"name": 1, "temperament": 1, "sessions_since_temperament_change": 1}
+        {"has_player": {"$ne": True}},
+        {"name": 1, "temperament": 1, "sessions_since_temperament_change": 1},
     ).sort("name", ASCENDING))
 
     # Group nations by temperament
@@ -926,10 +930,10 @@ def temperament_overview():
 @admin_required
 def player_law_analysis():
     schema, db = get_data_on_category("nations")
-    player_nations = list(db.find({"temperament": "Player"}).sort("name", ASCENDING))
-    
+    player_nations = list(db.find({"has_player": True}).sort("name", ASCENDING))
+
     if not player_nations:
-        return render_template("player_law_analysis.html", 
+        return render_template("player_law_analysis.html",
                              law_stats={}, 
                              total_players=0)
     
@@ -966,7 +970,7 @@ def player_law_analysis():
 @admin_required
 def player_district_analysis():
     schema, db = get_data_on_category("nations")
-    player_nations = list(db.find({"temperament": "Player"}).sort("name", ASCENDING))
+    player_nations = list(db.find({"has_player": True}).sort("name", ASCENDING))
 
     if not player_nations:
         return render_template(
@@ -1620,7 +1624,7 @@ _AI_PERSONALITY_DIMS = [
 def ai_personality_list():
     """List all AI nations for personality editing."""
     schema, db = get_data_on_category("nations")
-    ai_nations = list(db.find({"temperament": {"$ne": "Player"}}, {"name": 1, "temperament": 1, "ai_personality": 1}).sort("name", ASCENDING))
+    ai_nations = list(db.find({"has_player": {"$ne": True}}, {"name": 1, "temperament": 1, "ai_personality": 1}).sort("name", ASCENDING))
     return render_template("admin/ai_personality_list.html", nations=ai_nations, dims=_AI_PERSONALITY_DIMS)
 
 
@@ -1676,6 +1680,88 @@ def edit_ai_personality(nation_id):
 
 
 # ---------------------------------------------------------------------------
+# Discord Suggestions Review (Phase 1: scan + consolidate + manual review —
+# see scripts/scan_discord_suggestions.py for how suggestions get created.
+# "Investigate" isn't wired up yet (Phase 2: a GitHub Actions workflow); for
+# now a suggestion can only be edited or rejected here.)
+# ---------------------------------------------------------------------------
+
+_SUGGESTION_STATUSES = [
+    "Pending Review", "Rejected", "Investigating", "Plan Pending Review",
+    "Plan Rejected", "Approved", "Agent Running", "PR Created", "Done",
+]
+
+
+@admin_tool_routes.route("/suggestions", methods=["GET"])
+@admin_required
+def suggestions_list():
+    """List Discord-sourced bug/feature suggestions awaiting review."""
+    status_filter = request.args.get("status", "Pending Review")
+    query = {} if status_filter == "All" else {"status": status_filter}
+    suggestions = list(mongo.db.suggestions.find(query).sort("created_at", DESCENDING))
+    return render_template(
+        "admin/suggestions_list.html",
+        suggestions=suggestions,
+        statuses=_SUGGESTION_STATUSES,
+        status_filter=status_filter,
+    )
+
+
+@admin_tool_routes.route("/suggestions/<suggestion_id>", methods=["GET", "POST"])
+@admin_required
+def edit_suggestion(suggestion_id):
+    """View/edit one suggestion's title and description, or reject it."""
+    try:
+        suggestion = mongo.db.suggestions.find_one({"_id": ObjectId(suggestion_id)})
+    except Exception:
+        suggestion = None
+
+    if not suggestion:
+        flash("Suggestion not found.", "error")
+        return redirect(url_for("admin_tool_routes.suggestions_list"))
+
+    if request.method == "POST":
+        if request.form.get("action") == "reject":
+            mongo.db.suggestions.update_one(
+                {"_id": suggestion["_id"]},
+                {"$set": {"status": "Rejected", "updated_at": datetime.datetime.now(datetime.timezone.utc)}},
+            )
+            flash(f'"{suggestion.get("title")}" rejected.', "success")
+        else:
+            mongo.db.suggestions.update_one(
+                {"_id": suggestion["_id"]},
+                {"$set": {
+                    "title": request.form.get("title", suggestion.get("title", "")).strip(),
+                    "description": request.form.get("description", suggestion.get("description", "")).strip(),
+                    "updated_at": datetime.datetime.now(datetime.timezone.utc),
+                }},
+            )
+            flash("Suggestion updated.", "success")
+        return redirect(url_for("admin_tool_routes.suggestions_list"))
+
+    return render_template("admin/suggestion_edit.html", suggestion=suggestion)
+
+
+@admin_tool_routes.route("/suggestions/<suggestion_id>/reject", methods=["POST"])
+@admin_required
+def reject_suggestion(suggestion_id):
+    """Quick-reject straight from the list page, no edit detour."""
+    try:
+        result = mongo.db.suggestions.update_one(
+            {"_id": ObjectId(suggestion_id)},
+            {"$set": {"status": "Rejected", "updated_at": datetime.datetime.now(datetime.timezone.utc)}},
+        )
+    except Exception:
+        result = None
+
+    if not result or result.matched_count == 0:
+        flash("Suggestion not found.", "error")
+    else:
+        flash("Suggestion rejected.", "success")
+    return redirect(url_for("admin_tool_routes.suggestions_list", status=request.form.get("status_filter", "Pending Review")))
+
+
+# ---------------------------------------------------------------------------
 # Randomize AI Laws
 # ---------------------------------------------------------------------------
 
@@ -1687,25 +1773,13 @@ def _load_law_weights():
 
 
 def _get_player_nation_ids():
-    """Return a set of nation _id values (as ObjectIds) that are assigned to a player."""
-    player_nation_ids = set()
-    for char in mongo.db.characters.find(
-        {"player": {"$exists": True, "$ne": None, "$ne": ""},
-         "ruling_nation_org": {"$exists": True, "$ne": None}},
-        {"ruling_nation_org": 1, "_id": 0},
-    ):
-        rno = char.get("ruling_nation_org")
-        if rno:
-            try:
-                player_nation_ids.add(ObjectId(str(rno)))
-            except Exception:
-                pass
-    for nation in mongo.db.nations.find(
-        {"players": {"$exists": True, "$ne": [], "$ne": None}},
-        {"_id": 1},
-    ):
-        player_nation_ids.add(nation["_id"])
-    return player_nation_ids
+    """Return a set of nation _id values (as ObjectIds) that have a real player
+    (has_player, calculated from a ruling character's linked player or the
+    nation's own Direct Players — see calculate_all_fields)."""
+    return {
+        nation["_id"]
+        for nation in mongo.db.nations.find({"has_player": True}, {"_id": 1})
+    }
 
 
 def _pick_law(options, law_key, culture_traits, weights_data):

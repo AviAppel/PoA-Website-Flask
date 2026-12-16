@@ -32,7 +32,7 @@ def _ai_nation(**overrides):
 
 class TestPlayerNationsAreSkipped:
     def test_player_nation_is_never_touched(self, test_db):
-        old_nation = _ai_nation(temperament="Player", districts=[
+        old_nation = _ai_nation(has_player=True, districts=[
             {"_id": "d1", "def_key": "forge", "node": "", "upgrades": []},
             {"_id": "d2", "def_key": "forge", "node": "", "upgrades": []},
         ])

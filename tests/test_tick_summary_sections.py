@@ -127,7 +127,7 @@ class TestPlayerTickSummarySectionsEndToEnd:
 
         nation_id = ObjectId()
         test_db["nations"].insert_one({
-            "_id": nation_id, "name": "Testland", "temperament": "Player", "players": [str(player_doc_id)],
+            "_id": nation_id, "name": "Testland", "temperament": "Neutral", "has_player": True, "players": [str(player_doc_id)],
         })
 
         def _stub_stability(old_nation, new_nation, schema, **kwargs):

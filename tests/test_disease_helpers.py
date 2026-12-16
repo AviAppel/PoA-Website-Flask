@@ -447,13 +447,13 @@ class TestDiseaseSpreadTick:
         The United Valley not) appeared in full_tick_summary but never in
         player_tick_summary, because whether a disease-spread tick result
         landed in player_tick_summary depended only on the SOURCE nation's
-        temperament — the tick loop had no way to know the spread's
+        has_player status — the tick loop had no way to know the spread's
         DESTINATION was a player nation. Fixed by having
         nation_disease_spread_tick append a {"from_id", "to_id",
-        "to_temperament"} entry to an optional disease_spread_events list
+        "to_has_player"} entry to an optional disease_spread_events list
         (mirroring pop_flee_tick's flee_events) whenever it spreads
         externally, so tick()'s player_tick_summary attribution can check
-        the destination's temperament too — see
+        the destination's has_player status too — see
         _DISEASE_SPREAD_EVENT_AWARE_TICK_FUNCTIONS."""
         import helpers.tick_helpers as th
         disease = _make_disease(infectivity="Low")  # 10% + 2%/pop
@@ -465,7 +465,7 @@ class TestDiseaseSpreadTick:
         new_nation = dict(old_nation)
 
         target_id = test_db["nations"].insert_one(
-            {"name": "Taika", "pop_count": 5, "temperament": "Player"}
+            {"name": "Taika", "pop_count": 5, "temperament": "Neutral", "has_player": True}
         ).inserted_id
         _seed_pops(test_db, target_id, 5)
 
@@ -485,7 +485,7 @@ class TestDiseaseSpreadTick:
         assert test_db["pops"].count_documents(
             {"nation": str(target_id), "diseases": str(disease["_id"])}) == 1
         assert disease_spread_events == [{
-            "from_id": str(source_id), "to_id": str(target_id), "to_temperament": "Player",
+            "from_id": str(source_id), "to_id": str(target_id), "to_has_player": True,
         }]
 
     def test_disease_spread_events_defaults_to_none_and_is_optional(self, patch_disease_mongo, test_db, flask_app):

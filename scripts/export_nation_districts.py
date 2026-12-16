@@ -28,7 +28,7 @@ for path in DISTRICT_JSON_FILES:
 client = MongoClient(os.getenv("MONGO_URI"))
 db = client["PoAWebsiteFlask"]
 
-nations = list(db.nations.find({"temperament": "Player"}).sort("name", 1))
+nations = list(db.nations.find({"has_player": True}).sort("name", 1))
 
 OUTPUT_FILE = "nation_districts_export.csv"
 
