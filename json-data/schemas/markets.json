@@ -154,10 +154,16 @@
         "calculated": true,
         "hidden": true
       },
+      "market_luxury_quantities": {
+        "bsonType": "object",
+        "label": "Luxury Quantities",
+        "description": "How many of each luxury resource this Luxury market has available to buy this session, at 600 each. Re-rolled every session (1 random luxury per market tier, so the total is the market tier); not carried over between sessions. Lower a quantity when luxuries are bought.",
+        "hidden": true
+      },
       "market_luxury_resources": {
         "bsonType": "array",
         "label": "Luxury Resources",
-        "description": "The luxury resources this Luxury market has available to buy this session (1 rolled per market tier, duplicates allowed, at that resource's base price). Re-rolled every session; not carried over between sessions.",
+        "description": "The luxury resources this Luxury market has available to buy this session (one entry per luxury, see market_luxury_quantities for how many). Re-rolled every session; not carried over between sessions.",
         "hidden": true,
         "items": {
           "bsonType": "string"

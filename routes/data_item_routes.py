@@ -15,6 +15,9 @@ from bson import ObjectId
 from copy import deepcopy
 import os
 
+# Every luxury a Luxury market offers is listed at this price.
+LUXURY_MARKET_PRICE = 600
+
 
 _DEMOGRAPHIC_TYPES = frozenset(("races", "cultures", "religions"))
 _VISIBILITY_GATED_TYPES = frozenset({"characters", "artifacts", "merchants", "mercenaries"})
@@ -1506,7 +1509,8 @@ def market_item(item_ref):
         linked_objects=linked_objects,
         resource_desires=resource_desires,
         json_data=json_data,
-        find_dict_in_list=find_dict_in_list
+        find_dict_in_list=find_dict_in_list,
+        luxury_market_price=LUXURY_MARKET_PRICE,
     )
 
 def _apply_trade_fulfillment_to_nation(after_data, trade_type, resource, price, quantity):

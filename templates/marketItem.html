@@ -137,23 +137,37 @@
         </div>
 
         <!-- Luxury Resources Section (Luxury-type markets only) -->
-        {% if item.get("market_luxury_resources") %}
+        {% set luxury_quantities = item.get("market_luxury_quantities") %}
+        {% if luxury_quantities is not mapping %}
+            {# Rolled before quantities were stored: count the rolled list. #}
+            {% set luxury_quantities = {} %}
+            {% for rkey in item.get("market_luxury_resources") or [] %}
+                {% set _ = luxury_quantities.update({rkey: luxury_quantities.get(rkey, 0) + 1}) %}
+            {% endfor %}
+        {% endif %}
+        {% set luxury_rows = [] %}
+        {% for luxury in json_data["luxury_resources"] %}
+            {% if (luxury_quantities.get(luxury.key) or 0) > 0 %}
+                {% set _ = luxury_rows.append((luxury.name, luxury_quantities.get(luxury.key))) %}
+            {% endif %}
+        {% endfor %}
+        {% if luxury_rows %}
             <h2>Luxuries Available This Session</h2>
             <div class="table-wrapper">
-                {% set all_resource_defs = json_data["general_resources"] + json_data["unique_resources"] + json_data["luxury_resources"] %}
                 <table class="info-table resources-table">
                     <thead>
                         <tr>
                             <th>Resource</th>
+                            <th>Quantity</th>
                             <th>Price</th>
                         </tr>
                     </thead>
                     <tbody>
-                        {% for rkey in item["market_luxury_resources"] %}
-                            {% set resource_def = find_dict_in_list(all_resource_defs, "key", rkey) %}
+                        {% for name, quantity in luxury_rows %}
                             <tr>
-                                <td>{{ rkey }}</td>
-                                <td>{{ resource_def.get("base_price", 0) if resource_def else "-" }}</td>
+                                <td>{{ name }}</td>
+                                <td>{{ quantity }}</td>
+                                <td>{{ luxury_market_price }}</td>
                             </tr>
                         {% endfor %}
                     </tbody>

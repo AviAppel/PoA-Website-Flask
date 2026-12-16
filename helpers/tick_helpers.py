@@ -2593,8 +2593,10 @@ def market_income_tick(old_market, new_market, schema):
         new_market["resource_storage"][resource] = int(new_market["resource_storage"][resource])
 
     # Luxury market: re-roll this session's luxury offerings (1 rolled per
-    # market tier, duplicates allowed). These are not accumulated/stored —
-    # the whole list is replaced every session, never carried over.
+    # market tier, duplicates allowed, so the quantities total the market
+    # tier). These are not accumulated/stored — the whole offering is
+    # replaced every session, never carried over. Moderators lower a
+    # quantity on the market's edit page when luxuries are bought.
     from calculations.field_calculations import collect_laws, sum_law_totals
     law_totals = sum_law_totals(collect_laws(old_market, schema))
     gen_per_tier = law_totals.get("generate_luxury_resources_per_market_tier", 0)
@@ -2605,12 +2607,18 @@ def market_income_tick(old_market, new_market, schema):
         luxury_resources = json_data.get("luxury_resources", [])
         if roll_count and luxury_resources:
             rolled = [random.choice(luxury_resources)["key"] for _ in range(roll_count)]
-            new_market["market_luxury_resources"] = rolled
-            luxury_log = f", luxuries for sale: {', '.join(rolled)}"
+            quantities = {}
+            for key in rolled:
+                quantities[key] = quantities.get(key, 0) + 1
+            new_market["market_luxury_resources"] = list(quantities)
+            new_market["market_luxury_quantities"] = quantities
+            luxury_log = ", luxuries for sale: " + ", ".join(f"{n} {key}" for key, n in quantities.items())
         else:
             new_market["market_luxury_resources"] = []
+            new_market["market_luxury_quantities"] = {}
     else:
         new_market["market_luxury_resources"] = []
+        new_market["market_luxury_quantities"] = {}
 
     name = old_market.get("name", "Unknown")
     produced = [f"+{amt} {r}" for r, amt in old_market.get("resource_production", {}).items() if amt]
