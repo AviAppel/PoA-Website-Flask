@@ -4631,41 +4631,56 @@ def sum_all_unit_totals(land_units_assigned, land_unit_details, naval_units_assi
             totals[key] = totals.get(key, 0) + value
     return totals
 
+def _unit_upkeep_resource_keys():
+    return {
+        resource["key"]
+        for resource in json_data["general_resources"] + json_data["unique_resources"]
+    }
+
+
+def unit_upkeep_totals(unit, count, unit_details, original_unit_details, resource_keys):
+    """{field: amount} that `count` of one unit's upkeep adds to the nation's
+    totals: resources as {resource}_consumption, money as negative
+    money_income, prestige as negative prestige_gain, anything else as a
+    negative of itself. Used by sum_unit_totals for the real totals and by
+    the breakdowns, so their per-unit lines always add up to the totals."""
+    original_unit_upkeep = original_unit_details.get(unit, {}).get("upkeep", {})
+    totals = {}
+    for field, val in unit_details.get(unit, {}).get("upkeep", {}).items():
+        if field == "money":
+            field = "money_income"
+            val = -val
+        elif field == "prestige":
+            field = "prestige_gain"
+            val = -val
+        elif field in resource_keys:
+            field = field + "_consumption"
+        else:
+            val = -val
+
+        total_value = val * count
+
+        if val > original_unit_upkeep.get(field, 0):
+            total_value = int(math.floor(total_value))
+        elif val < original_unit_upkeep.get(field, 0):
+            total_value = int(math.ceil(total_value))
+        else:
+            total_value = int(round(total_value))
+
+        totals[field] = totals.get(field, 0) + total_value
+    return totals
+
+
 def sum_unit_totals(units_assigned, unit_details):
     if not units_assigned:
         return {}
 
     original_unit_details = load_db_units()
+    resource_keys = _unit_upkeep_resource_keys()
 
     totals = {}
-    general_resources = json_data["general_resources"]
-    general_resources = [resource["key"] for resource in general_resources]
-    unique_resources = json_data["unique_resources"]
-    unique_resources = [resource["key"] for resource in unique_resources]
-
     for unit, count in units_assigned.items():
-        original_unit_upkeep = original_unit_details.get(unit, {}).get("upkeep", {})
-        for field, val in unit_details.get(unit, {}).get("upkeep", {}).items():
-            if field == "money":
-                field = "money_income"
-                val = -val
-            elif field == "prestige":
-                field = "prestige_gain"
-                val = -val
-            elif field in general_resources or field in unique_resources:
-                field = field + "_consumption"
-            else:
-                val = -val
-            
-            total_value = val * count
-            
-            if val > original_unit_upkeep.get(field, 0):
-                total_value = int(math.floor(total_value))
-            elif val < original_unit_upkeep.get(field, 0):
-                total_value = int(math.ceil(total_value))
-            else:
-                total_value = int(round(total_value))
-            
+        for field, total_value in unit_upkeep_totals(unit, count, unit_details, original_unit_details, resource_keys).items():
             totals[field] = totals.get(field, 0) + total_value
     
     return totals
@@ -5024,9 +5039,11 @@ def _build_computed_contributions(
             label="Jobs", source_type="job", modifiers={"money_income": job_money},
         ))
 
-    # ── Unit resource consumption (upkeep) ─────────────────────────────────────
-    # Mirrors sum_unit_totals — previously folded silently into resource_consumption
-    # with no line item, so unit upkeep was invisible in the breakdown tooltip.
+    # ── Unit upkeep ───────────────────────────────────────────────────────────
+    # One line per unit type, from the same unit_upkeep_totals sum_unit_totals
+    # uses for the real totals: resource consumption, and also money and
+    # prestige upkeep (negative money_income / prestige_gain), which used to
+    # be counted in the totals with no line item in their breakdowns.
     _unit_slots = (
         ("land_units", "land_unit_details"),
         ("naval_units", "naval_unit_details"),
@@ -5041,13 +5058,16 @@ def _build_computed_contributions(
         for unit_key, count in units_assigned.items():
             if not count or unit_key not in unit_details:
                 continue
-            mods = {}
-            for field, v in unit_details[unit_key].get("upkeep", {}).items():
-                if v and field in _resource_keys:
-                    mods[field + "_consumption"] = int(v * count)
+            if _db_units_cache is None:
+                _db_units_cache = load_db_units()
+            mods = {
+                field: v
+                for field, v in unit_upkeep_totals(
+                    unit_key, count, unit_details, _db_units_cache, _resource_keys
+                ).items()
+                if v
+            }
             if mods:
-                if _db_units_cache is None:
-                    _db_units_cache = load_db_units()
                 label = _db_units_cache.get(unit_key, {}).get("display_name", unit_key.replace("_", " ").title())
                 contribs.append(SourceContribution(label=label, source_type="unit", modifiers=mods))
 
