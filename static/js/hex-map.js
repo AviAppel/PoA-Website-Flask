@@ -316,6 +316,9 @@ class HexMapViewer {
         this._districtImages  = {};    // def_key -> HTMLImageElement | null
         // City type image cache: type_key -> HTMLImageElement (null if load failed)
         this._cityTypeImages  = {};    // city_type -> HTMLImageElement | null
+        // Imperial district image cache: imperial district type key (e.g. "arsenal")
+        // -> HTMLImageElement | null. Imperial districts have no def_key.
+        this._imperialDistrictImages = {};
         // Default wonder image shown for all wonders on the map
         this._wonderDefaultImage = null;   // HTMLImageElement | null
         // Default capital image shown for all capitals on the map
@@ -572,13 +575,14 @@ class HexMapViewer {
         const url  = sessionNum != null
             ? `/api/hex-map/tiles/${sessionNum}`
             : '/api/hex-map/tiles';
-        const [resp, imgResp, wonderImgResp, cityImgResp, capitalImgResp, visResp] = await Promise.all([
+        const [resp, imgResp, wonderImgResp, cityImgResp, capitalImgResp, visResp, impImgResp] = await Promise.all([
             fetch(url),
             fetch('/api/district-defs/image-map'),
             fetch('/api/wonders/default-image'),
             fetch('/api/cities/image-map'),
             fetch('/api/capitals/default-image'),
             fetch('/api/hex-map/visibility'),
+            fetch('/api/imperial-districts/image-map'),
         ]);
         // /api/hex-map/tiles answers an unchanged ETag with a bare 304 and no
         // body (routes/hex_map_routes.py's hex_map_tiles) — the browser's own
@@ -595,6 +599,7 @@ class HexMapViewer {
         const cityImgMap     = await cityImgResp.json().catch(() => ({}));
         const capitalImgData = await capitalImgResp.json().catch(() => ({}));
         this._visibilityMap  = await visResp.json().catch(() => ({}));
+        const impImgMap      = await impImgResp.json().catch(() => ({}));
 
         if (!unchanged) {
             this.tiles = new Map();
@@ -608,6 +613,7 @@ class HexMapViewer {
 
         // Preload district images, city type images, wonder and capital default images
         this._loadDistrictImages(imgMap);
+        this._loadImperialDistrictImages(impImgMap);
         this._loadCityTypeImages(cityImgMap);
         this._loadWonderDefaultImage(wonderImgData.url || '');
         this._loadCapitalDefaultImage(capitalImgData.url || '');
@@ -677,19 +683,22 @@ class HexMapViewer {
     // icon URL endpoints, retry anything missing or previously failed, then wait.
     async _ensureIconImages() {
         try {
-            const [imgResp, wonderResp, cityResp, capResp] = await Promise.all([
+            const [imgResp, wonderResp, cityResp, capResp, impResp] = await Promise.all([
                 fetch('/api/district-defs/image-map'),
                 fetch('/api/wonders/default-image'),
                 fetch('/api/cities/image-map'),
                 fetch('/api/capitals/default-image'),
+                fetch('/api/imperial-districts/image-map'),
             ]);
             const imgMap  = await imgResp.json().catch(() => ({}));
             const wonder  = await wonderResp.json().catch(() => ({}));
             const cityMap = await cityResp.json().catch(() => ({}));
             const capital = await capResp.json().catch(() => ({}));
+            const impMap  = await impResp.json().catch(() => ({}));
             // The dict loaders skip entries already cached as loaded images, so
             // this only re-requests missing or failed (null) entries.
             this._loadDistrictImages(imgMap);
+            this._loadImperialDistrictImages(impMap);
             this._loadCityTypeImages(cityMap);
             if (!this._wonderDefaultImage)  this._loadWonderDefaultImage(wonder.url || '');
             if (!this._capitalDefaultImage) this._loadCapitalDefaultImage(capital.url || '');
@@ -708,6 +717,27 @@ class HexMapViewer {
             this._trackIconLoad(img);
             img.src = url;
         }
+    }
+
+    _loadImperialDistrictImages(imgMap) {
+        let pending = 0;
+        for (const [key, url] of Object.entries(imgMap)) {
+            if (this._imperialDistrictImages[key]) continue;  // already cached
+            pending++;
+            const img = new Image();
+            img.onload  = () => { this._imperialDistrictImages[key] = img; if (--pending === 0) this.render(); };
+            img.onerror = () => { this._imperialDistrictImages[key] = null; if (--pending === 0) this.render(); };
+            this._trackIconLoad(img);
+            img.src = url;
+        }
+    }
+
+    // The icon for a tile's district: its district def's image, or for an
+    // imperial district (no def_key) the image for its type key.
+    _districtImageFor(district) {
+        if (district.def_key) return this._districtImages[district.def_key];
+        if (district.imperial && district.type) return this._imperialDistrictImages[district.type];
+        return undefined;
     }
 
     _loadCityTypeImages(imgMap) {
@@ -1470,7 +1500,7 @@ class HexMapViewer {
         }
         if (tile.city || showDistrict) ctx.globalAlpha = 0.6;
         if (tile.city)        _drawImg(tile.city.type ? this._cityTypeImages[tile.city.type] : undefined, '🏛', szCity);
-        if (showDistrict)     _drawImg(tile.district.def_key ? this._districtImages[tile.district.def_key] : undefined, '⬡', szDist);
+        if (showDistrict)     _drawImg(this._districtImageFor(tile.district), '⬡', szDist);
         ctx.globalAlpha = 1;
 
         ctx.shadowBlur = 0;
