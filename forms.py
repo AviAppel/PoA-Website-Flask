@@ -74,6 +74,27 @@ class ResourceStorageDict(Form):
                     resource_field.data = int(item.get(resource["key"], 0))
 
 
+class LuxuryQuantityDict(Form):
+    """Form for a Luxury market's luxury quantities: one whole-number box
+    per luxury resource, like ResourceStorageDict."""
+
+    class Meta:
+        csrf = False
+
+    @classmethod
+    def create_form_class(cls):
+        for resource in json_data.get("luxury_resources", []):
+            field = IntegerField(resource["name"], validators=[NumberRange(min=0)], default=0)
+            setattr(cls, resource["key"], field)
+        return cls
+
+    def load_form_from_item(self, item, schema):
+        for resource in json_data.get("luxury_resources", []):
+            resource_field = getattr(self, resource["key"], None)
+            if resource_field is not None:
+                resource_field.data = int((item or {}).get(resource["key"], 0) or 0)
+
+
 class TerritoryTerrainDict(Form):
     """Form for handling territory terrain as a dictionary"""
     
@@ -1350,6 +1371,9 @@ class DynamicSchemaForm(BaseSchemaForm):
             if field_name == "resource_storage":
                 ResourceStorageDict.create_form_class()
                 return FormField(ResourceStorageDict)
+            if field_name == "market_luxury_quantities":
+                LuxuryQuantityDict.create_form_class()
+                return FormField(LuxuryQuantityDict)
         
         elif field_type == "array" and not field_schema.get("queryTargetAttribute"): # Hide arrays that are purely to display all objects with a certain variable linked to this object
             # Handle different types of arrays
