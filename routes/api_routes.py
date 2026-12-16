@@ -612,3 +612,177 @@ def reject_trade_route_api(route_id):
     Body: {"user": "<discord id>"}."""
     from routes.trade_route_routes import reject_route
     return _respond_to_route(route_id, reject_route)
+
+
+# ---------------------------------------------------------------------------
+# Research: assign research points to technologies, like the tech tree's
+# "Investing" boxes on a nation's own page.
+# ---------------------------------------------------------------------------
+
+def _nation_techs(nation):
+    techs = nation.get('technologies')
+    return techs if isinstance(techs, dict) and techs else {'political_philosophy': {'researched': True}}
+
+
+def _tech_researched(techs, key):
+    entry = techs.get(key)
+    return isinstance(entry, dict) and entry.get('researched') is True
+
+
+def _tech_available(techs, tech_def):
+    """Prerequisites met, as the tech tree decides "available"."""
+    if not all(_tech_researched(techs, p) for p in tech_def.get('prerequisites_all') or []):
+        return False
+    one = tech_def.get('prerequisites_one') or []
+    if one and not any(_tech_researched(techs, p) for p in one):
+        return False
+    two = tech_def.get('prerequisites_two') or []
+    if two and sum(_tech_researched(techs, p) for p in two) < 2:
+        return False
+    return True
+
+
+def _tech_cost(nation, key, entry):
+    """The tech's cost for this nation, as the nation page shows it."""
+    tech_def = json_data.get('tech', {}).get(key, {})
+    base_cost = tech_def.get('cost', 0) or 0
+    stored = (entry or {}).get('cost')
+    if stored is None:
+        category = (tech_def.get('type') or '').lower()
+        cat_modifier = (nation.get('technology_category_cost_modifiers') or {}).get(category, 0)
+        cost = base_cost + (nation.get('technology_cost_modifier') or 0) + cat_modifier
+        return max(cost, nation.get('technology_cost_minimum') or 0, (base_cost + 1) // 2)
+    return max(stored, (base_cost + 1) // 2) if base_cost > 0 else stored
+
+
+def _research_budget(nation, techs):
+    """(research made per session, research used by things other than tech
+    investing, research currently assigned to techs). Research can't be
+    stored, so a session's investing comes out of that session's research."""
+    production = (nation.get('resource_production') or {}).get('research', 0) or 0
+    consumption = (nation.get('resource_consumption') or {}).get('research', 0) or 0
+    assigned = sum((e.get('investing') or 0) for e in techs.values() if isinstance(e, dict))
+    return production, max(consumption - assigned, 0), assigned
+
+
+def _research_summary(nation):
+    techs = _nation_techs(nation)
+    production, other, assigned = _research_budget(nation, techs)
+    available = []
+    for key, tech_def in json_data.get('tech', {}).items():
+        if _tech_researched(techs, key) or not _tech_available(techs, tech_def):
+            continue
+        entry = techs.get(key) if isinstance(techs.get(key), dict) else {}
+        available.append({
+            'key': key,
+            'name': tech_def.get('display_name', key),
+            'type': tech_def.get('type', ''),
+            'cost': _tech_cost(nation, key, entry),
+            'invested': entry.get('invested', 0) or 0,
+            'investing': entry.get('investing', 0) or 0,
+        })
+    available.sort(key=lambda t: t['name'])
+    return {
+        'research': {'production': production, 'other_consumption': other, 'assigned': assigned},
+        'techs': available,
+    }
+
+
+@api_routes.route('/api/research/for-user/<user_id>', methods=['GET'])
+@api_key_required
+def research_for_user(user_id):
+    """{"nations": {"<nation>": {"research": {...}, "techs": [...]}}} for
+    each nation this Discord user rules: its research budget and the techs
+    it can research now (prerequisites met, not researched yet) with their
+    cost, points invested so far and points being invested this session.
+    The same information the nation's own page shows its players."""
+    player = mongo.db.players.find_one({'id': str(user_id)})
+    if not player:
+        return jsonify({'error': f'No player found for user {user_id!r}'}), 404
+    names = _player_nation_names(player)
+    nations = {}
+    for nation in mongo.db.nations.find({'name': {'$in': names}}):
+        nations[nation['name']] = _research_summary(nation)
+    return jsonify({'nations': nations})
+
+
+@api_routes.route('/api/research', methods=['POST'])
+@api_key_required
+def assign_research():
+    """Set how many research points a nation invests in a tech this session,
+    like the tech tree's "Investing" box. Files a Pending change for a
+    moderator to approve.
+
+    Expected JSON body:
+      {"user": "<discord id>", "nation": "<a nation the user rules>",
+       "tech": "<tech key>", "points": 3, "reason": "optional"}
+    points replaces the tech's current investing; 0 clears it.
+    """
+    payload = request.get_json(silent=True) or {}
+    user_id = payload.get('user')
+    nation_name = payload.get('nation')
+    tech_key = payload.get('tech')
+    points = payload.get('points')
+    reason = payload.get('reason') or 'Submitted via Discord bot'
+
+    if not user_id or not nation_name or not tech_key:
+        return jsonify({'error': 'Required fields: user, nation, tech, points'}), 400
+    if isinstance(points, bool) or not isinstance(points, int) or points < 0:
+        return jsonify({'error': 'points must be a whole number, 0 or more'}), 400
+
+    player = mongo.db.players.find_one({'id': str(user_id)})
+    if not player:
+        return jsonify({'error': f'No player found for user {user_id!r}'}), 404
+    if nation_name not in _player_nation_names(player):
+        return jsonify({'error': f'You can only assign research for a nation you rule, not {nation_name}'}), 403
+    nation = mongo.db.nations.find_one({'name': nation_name})
+    if not nation:
+        return jsonify({'error': f'No nation named {nation_name!r}'}), 404
+
+    tech_def = json_data.get('tech', {}).get(tech_key)
+    if not tech_def:
+        return jsonify({'error': f'No technology {tech_key!r}'}), 404
+    display = tech_def.get('display_name', tech_key)
+    techs = _nation_techs(nation)
+    if _tech_researched(techs, tech_key):
+        return jsonify({'error': f'{nation_name} has already researched {display}'}), 409
+    if not _tech_available(techs, tech_def):
+        return jsonify({'error': f"{nation_name} hasn't met the prerequisites for {display}"}), 409
+
+    entry = dict(techs.get(tech_key) or {}) if isinstance(techs.get(tech_key), dict) else {}
+    cost = _tech_cost(nation, tech_key, entry)
+    remaining = max(cost - (entry.get('invested', 0) or 0), 0)
+    if points > remaining:
+        return jsonify({'error': f'{display} only needs {remaining} more research points'}), 409
+
+    production, other, assigned = _research_budget(nation, techs)
+    current = entry.get('investing', 0) or 0
+    new_total = assigned - current + points
+    budget = production - other
+    if points > current and new_total > budget:
+        return jsonify({
+            'error': f'{nation_name} has {max(budget - (assigned - current), 0)} research points free '
+                     f'this session ({budget} in total, {assigned - current} assigned to other techs)'
+        }), 409
+
+    entry['investing'] = points
+    entry.setdefault('invested', 0)
+    entry.setdefault('researched', False)
+    entry.setdefault('cost', cost)
+    after_techs = deepcopy(techs)
+    after_techs[tech_key] = entry
+
+    with _acting_as(user_id):
+        change_id = request_change(
+            'nations', nation['_id'], 'Update',
+            {'technologies': deepcopy(techs)}, {'technologies': after_techs},
+            f'Research: invest {points} in {display}. {reason}',
+        )
+    if not change_id:
+        return jsonify({'error': 'Failed to create change request'}), 500
+    return jsonify({
+        'change_id': str(change_id), 'status': 'Pending',
+        'tech': {'key': tech_key, 'name': display, 'cost': cost,
+                 'invested': entry.get('invested', 0) or 0, 'investing': points},
+        'research': {'production': production, 'other_consumption': other, 'assigned': new_total},
+    }), 201
