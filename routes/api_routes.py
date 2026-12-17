@@ -799,3 +799,28 @@ def assign_research():
                  'invested': entry.get('invested', 0) or 0, 'investing': points},
         'research': {'production': production, 'other_consumption': other, 'assigned': new_total},
     }), 201
+
+
+# The seven tenets every religion takes a stance on, in the order the site
+# shows them (json-data/schemas/religions.json).
+RELIGION_TENETS = ['faith', 'integrity', 'empathy', 'death', 'pleasure', 'aspiration', 'funeral']
+
+
+@api_routes.route('/api/religions', methods=['GET'])
+@api_key_required
+def list_religions():
+    """Every religion's name and its stance on each tenet, for the Discord
+    bot's /religion-finder: {"tenets": [...], "religions": [{"name": "...",
+    "tenets": {"faith": "Devotion", ...}}, ...]}, sorted by name. Religions
+    have no visibility gate on the site, so all of this is public."""
+    fields = {'name': 1, '_id': 0, **{tenet: 1 for tenet in RELIGION_TENETS}}
+    religions = []
+    for doc in category_data['religions']['database'].find({}, fields):
+        if not doc.get('name'):
+            continue
+        religions.append({
+            'name': doc['name'],
+            'tenets': {tenet: doc.get(tenet) or 'None' for tenet in RELIGION_TENETS},
+        })
+    religions.sort(key=lambda r: r['name'].lower())
+    return jsonify({'tenets': RELIGION_TENETS, 'religions': religions})
