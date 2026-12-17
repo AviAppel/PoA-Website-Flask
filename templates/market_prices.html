@@ -33,19 +33,17 @@
                 </thead>
                 <tbody>
                 {% for r in all_resources %}
-                {% set mp = dyn.get(r) %}
                 {% set bp = base_prices.get(r, 10) %}
-                {% if mp is not none %}
+                {% set mp = dyn.get(r, bp) %}
                 {% set delta = mp - bp %}
-                <tr>
-                    <td>{{ r }}</td>
+                <tr{% if r not in dyn %} class="text-muted"{% endif %}>
+                    <td>{{ r }}{% if r not in dyn %} (no open orders){% endif %}</td>
                     <td>{{ "%.1f"|format(mp) }}</td>
                     <td class="text-muted">{{ bp }}</td>
                     <td class="{% if delta > 0.5 %}text-success{% elif delta < -0.5 %}text-danger{% else %}text-muted{% endif %}">
                         {% if delta > 0 %}+{% endif %}{{ "%.1f"|format(delta) }}
                     </td>
                 </tr>
-                {% endif %}
                 {% endfor %}
                 </tbody>
             </table>
@@ -54,7 +52,7 @@
     {% endfor %}
 
     <p class="text-muted small">
-        Resources without open orders are omitted from the market table; they fall back to static base price in AI calculations.
+        Resources with no open orders (greyed out) show their static base price.
     </p>
 </div>
 {% endblock %}

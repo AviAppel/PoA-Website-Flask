@@ -865,6 +865,16 @@
 			<h3 style="margin-top:16px;">Ongoing Trade Deals</h3>
 			{% include "trade_routes_section.html" with context %}
 			{% endif %}
+
+			{% if nation_markets %}
+			<h3 style="margin-top:16px;">Markets</h3>
+			<dl class="kh-kv">
+				{% for m in nation_markets %}
+				<dt><a href="{{ m.link }}">{{ m.name }}</a>{% if m.is_owner %} <span style="color:var(--text-mid);">(Owner)</span>{% endif %}</dt>
+				<dd>{{ m.market_type }}{% if m.safety_stance %} · Stance: {{ m.safety_stance }}{% endif %}</dd>
+				{% endfor %}
+			</dl>
+			{% endif %}
 			{% else %}
 			<p class="visibility-locked">Requires Tier {{ _tier }} visibility.</p>
 			{% endif %}

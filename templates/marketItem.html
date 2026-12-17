@@ -30,8 +30,8 @@
                             <th><strong>{{ properties.label }}:</strong></th>
                             {% if field == "resource_storage" %}
                                 <td>
-                                    {% set all_resource_defs = json_data["general_resources"] + json_data["unique_resources"] + json_data["luxury_resources"] %}
                                     {% set dyn_prices = item.get("resource_prices", {}) %}
+                                    {% set sold_resources = [item.primary_resource, item.secondary_resource_one, item.secondary_resource_two] %}
                                     <table class="resources-table">
                                         <thead>
                                             <tr>
@@ -42,21 +42,26 @@
                                             </tr>
                                         </thead>
                                         <tbody>
-                                            {% for rkey in [item.primary_resource, item.secondary_resource_one, item.secondary_resource_two] %}
-                                                {% set resource_def = find_dict_in_list(all_resource_defs, "key", rkey) %}
-                                                {% set base_price = resource_def.get("base_price", 0) if resource_def else 0 %}
-                                                {% set market_price = ((dyn_prices.get(rkey, base_price) / 5) | round | int) * 5 %}
-                                                <tr>
-                                                    <td>{{ rkey }}</td>
-                                                    <td>{{ item.get("resource_production", {}).get(rkey, 0) }}</td>
-                                                    <td>{{ item.get("resource_storage", {}).get(rkey, 0) }}/{{ item.get("market_resource_capacity", {}).get(rkey, 0) }}</td>
-                                                    {% if resource_def %}
+                                            {% for resource_def in json_data["general_resources"] + json_data["unique_resources"] %}
+                                                {% if not resource_def.get("merchant_ineligible") %}
+                                                    {% set rkey = resource_def.key %}
+                                                    {% set is_sold_here = rkey in sold_resources %}
+                                                    {% set base_price = resource_def.get("base_price", 0) %}
+                                                    {% set market_price = ((dyn_prices.get(rkey, base_price) / 5) | round | int) * 5 %}
+                                                    <tr{% if not is_sold_here %} class="text-muted"{% endif %}>
+                                                        <td>{{ rkey }}{% if not is_sold_here %} (not sold here){% endif %}</td>
+                                                        <td>{{ item.get("resource_production", {}).get(rkey, 0) if is_sold_here else "-" }}</td>
+                                                        <td>
+                                                            {% if is_sold_here %}
+                                                                {{ item.get("resource_storage", {}).get(rkey, 0) }}/{{ item.get("market_resource_capacity", {}).get(rkey, 0) }}
+                                                            {% else %}
+                                                                -
+                                                            {% endif %}
+                                                        </td>
                                                         <td class="{% if market_price > base_price %}excess-positive{% elif market_price < base_price %}excess-negative{% endif %}"
                                                             title="Base Price: {{ base_price }}">{{ market_price }}</td>
-                                                    {% else %}
-                                                        <td>-</td>
-                                                    {% endif %}
-                                                </tr>
+                                                    </tr>
+                                                {% endif %}
                                             {% endfor %}
                                         </tbody>
                                     </table>
@@ -145,35 +150,28 @@
                 {% set _ = luxury_quantities.update({rkey: luxury_quantities.get(rkey, 0) + 1}) %}
             {% endfor %}
         {% endif %}
-        {% set luxury_rows = [] %}
-        {% for luxury in json_data["luxury_resources"] %}
-            {% if (luxury_quantities.get(luxury.key) or 0) > 0 %}
-                {% set _ = luxury_rows.append((luxury.name, luxury_quantities.get(luxury.key))) %}
-            {% endif %}
-        {% endfor %}
-        {% if luxury_rows %}
-            <h2>Luxuries Available This Session</h2>
-            <div class="table-wrapper">
-                <table class="info-table resources-table">
-                    <thead>
-                        <tr>
-                            <th>Resource</th>
-                            <th>Quantity</th>
-                            <th>Price</th>
+        <h2>Luxury Resources</h2>
+        <div class="table-wrapper">
+            <table class="info-table resources-table">
+                <thead>
+                    <tr>
+                        <th>Resource</th>
+                        <th>Quantity</th>
+                        <th>Price</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for luxury in json_data["luxury_resources"] %}
+                        {% set quantity = luxury_quantities.get(luxury.key) or 0 %}
+                        <tr{% if quantity == 0 %} class="text-muted"{% endif %}>
+                            <td>{{ luxury.name }}{% if quantity == 0 %} (not available this session){% endif %}</td>
+                            <td>{{ quantity }}</td>
+                            <td>{{ luxury_market_price }}</td>
                         </tr>
-                    </thead>
-                    <tbody>
-                        {% for name, quantity in luxury_rows %}
-                            <tr>
-                                <td>{{ name }}</td>
-                                <td>{{ quantity }}</td>
-                                <td>{{ luxury_market_price }}</td>
-                            </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-        {% endif %}
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
 
         <!-- Resource Desires Section -->
         <h2>Market Resource Desires</h2>

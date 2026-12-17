@@ -395,6 +395,56 @@ def _fetch_active_wars_for_nation(nation_id_str):
     return active_wars
 
 
+def _fetch_markets_for_nation(nation_id_str):
+    """Markets this nation is a member of (via market_links) and/or the
+    market_head/owner of, each with its type and this nation's safety
+    stance if it's a member.
+
+    Deliberately NOT routed through get_linked_objects_parallel's generic
+    "markets"/"owned_markets" fields — same N+1 reason "wars" is excluded
+    (see nation_item's own comment: linkCollection resolution does one
+    query per link plus a separate unbatched find_one per linked target).
+    This is a small, nation-scoped query instead: one market_links lookup,
+    one owned-markets lookup, one batched markets fetch — three queries
+    total regardless of how many markets are involved.
+    """
+    own_links = list(mongo.db.market_links.find(
+        {"member": nation_id_str}, {"market": 1, "market_safety_stance": 1}
+    ))
+    stance_by_market_id = {
+        link["market"]: link.get("market_safety_stance", "")
+        for link in own_links if link.get("market")
+    }
+
+    owned_market_ids = {
+        str(m["_id"]) for m in mongo.db.markets.find({"market_head": nation_id_str}, {"_id": 1})
+    }
+
+    market_ids = set(stance_by_market_id) | owned_market_ids
+    if not market_ids:
+        return []
+
+    markets_by_id = {
+        str(m["_id"]): m
+        for m in mongo.db.markets.find({"_id": {"$in": _to_object_ids(market_ids)}}, {"name": 1, "market_type": 1})
+    }
+
+    markets = []
+    for market_id in market_ids:
+        market = markets_by_id.get(market_id)
+        if not market:
+            continue
+        markets.append({
+            "name": market.get("name", "Unknown"),
+            "market_type": market.get("market_type", ""),
+            "is_owner": market_id in owned_market_ids,
+            "safety_stance": stance_by_market_id.get(market_id, ""),
+            "link": f"/markets/item/{market.get('name', '')}",
+        })
+    markets.sort(key=lambda m: m["name"])
+    return markets
+
+
 @nation_routes.route("/nations/item/<item_ref>")
 def nation_item(item_ref):
     """Display a nation's details"""
@@ -439,6 +489,8 @@ def nation_item(item_ref):
     phase_start = perf_counter()
     active_wars = _fetch_active_wars_for_nation(str(nation.get("_id", "")))
     timings["get_active_wars_ms"] = round((perf_counter() - phase_start) * 1000, 2)
+
+    nation_markets = _fetch_markets_for_nation(str(nation.get("_id", "")))
 
     phase_start = perf_counter()
     pop_page = request.args.get("pop_page", default=1, type=int)
@@ -784,6 +836,7 @@ def nation_item(item_ref):
         shared_quest_rows=shared_quest_rows,
         disease_name_map=disease_name_map,
         active_wars=active_wars,
+        nation_markets=nation_markets,
     )
     timings["render_template_ms"] = round((perf_counter() - phase_start) * 1000, 2)
     timings["total_request_ms"] = round((perf_counter() - request_start) * 1000, 2)
@@ -935,6 +988,7 @@ def _render_nation_edit(item_ref, form=None):
     disease_name_map = {d["id"]: d["name"] for d in disease_options}
 
     active_wars = _fetch_active_wars_for_nation(str(nation.get("_id", "")))
+    nation_markets = _fetch_markets_for_nation(str(nation.get("_id", "")))
 
     all_players = []
     nation_players = []
@@ -974,6 +1028,7 @@ def _render_nation_edit(item_ref, form=None):
         all_players=all_players,
         nation_players=nation_players,
         active_wars=active_wars,
+        nation_markets=nation_markets,
         nomad_territory_nodes=_nomad_territory_node_types(nation),
     )
     _r10 = perf_counter()

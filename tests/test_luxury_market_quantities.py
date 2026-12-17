@@ -74,9 +74,7 @@ def _render_market(monkeypatch, flask_app, **fields):
             item=item, json_data=json_data,
             luxury_market_price=data_item_routes_module.LUXURY_MARKET_PRICE,
         )
-    start = html.find("Luxuries Available This Session")
-    if start == -1:
-        return None
+    start = html.find("Luxury Resources")
     return " ".join(html[start:html.find("</table>", start)].split())
 
 
@@ -92,22 +90,32 @@ class TestMarketPage:
         assert "<td>Dyes</td> <td>1</td> <td>600</td>" in section
         assert "400" not in section
 
-    def test_sold_out_luxuries_are_hidden(self, monkeypatch, flask_app):
+    def test_sold_out_or_unrolled_luxuries_still_show_with_zero_quantity(self, monkeypatch, flask_app):
+        """Every luxury always appears, even ones this market never rolled
+        this session or that sold out — showing what it WOULD cost if
+        available, not just what's currently in stock."""
         section = _render_market(
             monkeypatch, flask_app,
             market_luxury_resources=["spices", "dyes"],
             market_luxury_quantities={"spices": 0, "dyes": 1},
         )
-        assert "Spices" not in section and "<td>Dyes</td> <td>1</td>" in section
-        assert _render_market(monkeypatch, flask_app, market_luxury_quantities={"spices": 0}) is None
+        assert "Spices (not available this session)" in section
+        assert "<td>Dyes</td> <td>1</td> <td>600</td>" in section
+        # A luxury never rolled at all this session (not in the quantities
+        # dict) still gets a row at 0, same as one rolled down to 0.
+        assert "Furs (not available this session)" in section
+        assert "<td>600</td>" in section
 
     def test_markets_rolled_before_quantities_count_the_list(self, monkeypatch, flask_app):
         section = _render_market(monkeypatch, flask_app, market_luxury_resources=["furs", "furs", "gold"])
         assert "<td>Furs</td> <td>2</td> <td>600</td>" in section
         assert "<td>Gold</td> <td>1</td> <td>600</td>" in section
 
-    def test_no_luxuries_no_section(self, monkeypatch, flask_app):
-        assert _render_market(monkeypatch, flask_app) is None
+    def test_no_luxuries_still_lists_every_resource_at_zero(self, monkeypatch, flask_app):
+        section = _render_market(monkeypatch, flask_app)
+        assert section
+        for luxury in json_data["luxury_resources"]:
+            assert f"{luxury['name']} (not available this session)" in section
 
 
 class TestEditForm:
