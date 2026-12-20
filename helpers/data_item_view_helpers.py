@@ -47,6 +47,23 @@ def _resolve_resource_name(key, json_data):
     return key
 
 
+def _linked_preview_fields(collections, preview_fields):
+    """The preview_fields that are links to other items (bsonType
+    linked_object) in any of the listed items' collections' schemas, as a
+    dict used as an ordered set."""
+    try:
+        from app_core import category_data
+    except Exception:
+        return {}
+    linked = {}
+    for collection in collections:
+        props = (category_data.get(collection) or {}).get("schema", {}).get("properties", {})
+        for pf in preview_fields:
+            if props.get(pf, {}).get("bsonType") == "linked_object":
+                linked[pf] = True
+    return linked
+
+
 def build_item_view(schema, item, breakdowns, linked_objects, json_data,
                      field_tiers, visibility_level, visibility_bypassed,
                      view_access_level, find_dict_in_list, scope_definitions):
@@ -248,9 +265,18 @@ def build_item_view(schema, item, breakdowns, linked_objects, json_data,
                 if refs:
                     preview_fields = properties.get("preview", [])
                     preview_formats = properties.get("preview_formats", {})
-                    extra_link_fields = []
-                    if refs[0] and refs[0].get("linked_objects"):
-                        extra_link_fields = list(refs[0]["linked_objects"].keys())
+                    # Preview fields that link to another item show as one
+                    # column of linked names. Which ones they are comes from
+                    # the listed items' schema and from every listed item, not
+                    # just the first: an item whose link is empty or broken
+                    # (e.g. a pop with no nation) has no entry for it, and
+                    # must not drop the column for the rest.
+                    link_fields = _linked_preview_fields(properties.get("collections", []), preview_fields)
+                    for ref in refs:
+                        link_fields.update((ref or {}).get("linked_objects") or {})
+                    extra_link_fields = [pf for pf in preview_fields if pf in link_fields]
+                    extra_link_fields += [lf for lf in link_fields if lf not in extra_link_fields]
+                    preview_fields = [pf for pf in preview_fields if pf not in link_fields]
                     headers = ["Name"] + [f.title() for f in extra_link_fields] + \
                               [properties_map.get(pf, {}).get("label", pf.title()) for pf in preview_fields]
                     rows = []
