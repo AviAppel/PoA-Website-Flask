@@ -161,14 +161,22 @@
                     </tr>
                 </thead>
                 <tbody>
+                    {# Only luxuries in stock: 0 means not rolled this session or sold out. #}
+                    {% set ns = namespace(shown=0) %}
                     {% for luxury in json_data["luxury_resources"] %}
                         {% set quantity = luxury_quantities.get(luxury.key) or 0 %}
-                        <tr{% if quantity == 0 %} class="text-muted"{% endif %}>
-                            <td>{{ luxury.name }}{% if quantity == 0 %} (not available this session){% endif %}</td>
-                            <td>{{ quantity }}</td>
-                            <td>{{ luxury_market_price }}</td>
-                        </tr>
+                        {% if quantity > 0 %}
+                            {% set ns.shown = ns.shown + 1 %}
+                            <tr>
+                                <td>{{ luxury.name }}</td>
+                                <td>{{ quantity }}</td>
+                                <td>{{ luxury_market_price }}</td>
+                            </tr>
+                        {% endif %}
                     {% endfor %}
+                    {% if ns.shown == 0 %}
+                        <tr><td colspan="3">None available this session</td></tr>
+                    {% endif %}
                 </tbody>
             </table>
         </div>
