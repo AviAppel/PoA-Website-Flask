@@ -1053,6 +1053,24 @@ def edit_nation(item_ref):
     """Display nation edit form"""
     return _render_nation_edit(item_ref)
 
+# Temperament values the site no longer offers but that nations saved before
+# they were retired may still hold: "Player" was removed from the enum when
+# has_player replaced it, yet player nations still store it, and the edit
+# page sends the stored value back (as a hidden input, since temperament is
+# hidden for them), so every save of a player nation failed validation.
+RETIRED_TEMPERAMENTS = {"Player"}
+
+
+def _drop_retired_temperament(form_data, schema):
+    """Leave a retired temperament out of the submitted data, so saving
+    keeps the nation's stored value instead of failing validation. Only
+    the change's differences are stored, so a missing field is unchanged."""
+    allowed = schema.get("properties", {}).get("temperament", {}).get("enum", [])
+    value = form_data.get("temperament")
+    if value in RETIRED_TEMPERAMENTS and value not in allowed:
+        del form_data["temperament"]
+
+
 @nation_routes.route("/nations/edit/<item_ref>/request", methods=["POST"])
 def nation_edit_request(item_ref):
     """Handle nation edit request"""
@@ -1129,6 +1147,7 @@ def nation_edit_request(item_ref):
         _deserialize_district_upgrades(form_data['imperial_district'])
 
     _restore_live_district_upgrades(form_data, nation)
+    _drop_retired_temperament(form_data, schema)
 
     # Validate only the stripped fields (partial update — skip required-field check).
     valid, error = validate_form_with_jsonschema(form, schema, data=form_data, partial=True)
@@ -1222,6 +1241,7 @@ def nation_edit_approve(item_ref):
         _deserialize_district_upgrades(form_data['imperial_district'])
 
     _restore_live_district_upgrades(form_data, nation)
+    _drop_retired_temperament(form_data, schema)
 
     valid, error = validate_form_with_jsonschema(form, schema, data=form_data, partial=is_partial)
     if not valid:
