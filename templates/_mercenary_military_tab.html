@@ -1,0 +1,36 @@
+{# A mercenary company's Military tab: the nation page's, minus what companies
+   don't have (conscription, funding, stances, race). `military` comes from
+   build_mercenary_military and is None when the viewer's tier is too low. #}
+{% from "_military_macros.html" import active_wars_table, unit_table, zero_units_button, zero_units_script %}
+<div class="tab-panel surface-card" data-tab="military" style="margin:16px 28px;text-align:center;padding:26px 24px;">
+	{% if military %}
+		<div class="font-heading" style="font-size:20px;color:var(--heading);">
+			{{ military.land.total }} land · {{ military.naval.total }} naval · {{ military.support.total }} support units
+		</div>
+		<div style="font-size:13px;color:var(--text-mid);margin-top:6px;">
+			Size: {{ item.get("size") or "None" }} ({{ item.get("max_units", 0) }} max units) · Renown: {{ item.get("renown") or "None" }} · Land Doctrine: {{ item.get("land_doctrine") or "None" }} · Naval Doctrine: {{ item.get("naval_doctrine") or "None" }}
+		</div>
+		<div style="font-size:13px;color:var(--text-mid);margin-top:6px;">
+			Land Budget: {{ item.get("land_budget_spent", 0) }} / {{ item.get("land_budget", 0) }} · Naval Budget: {{ item.get("naval_budget_spent", 0) }} / {{ item.get("naval_budget", 0) }}
+			{%- if military.leaders %} · Leader Strategy: {% for leader in military.leaders %}{{ leader.name }} ({{ leader.get("strategy", 0) }}){% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
+		</div>
+	{% else %}
+		<p class="visibility-locked">Requires Tier {{ military_tier }} visibility.</p>
+	{% endif %}
+</div>
+
+<div class="tab-panel surface-card" data-tab="military" id="war-section" style="margin:16px 28px;">
+	{% if military %}
+		{{ active_wars_table(military.active_wars) }}
+		<div class="table-wrapper">
+			{{ zero_units_button() }}
+			{% for label, units in [("Land", military.land), ("Support", military.support), ("Naval", military.naval)] %}
+			<h3{% if not loop.first %} style="margin-top:16px;"{% endif %}>{{ label }} Units <span class="card-count">{{ units.total }}</span></h3>
+			{{ unit_table(units.details, units.counts) }}
+			{% endfor %}
+		</div>
+		{{ zero_units_script() }}
+	{% else %}
+		<p class="visibility-locked">Requires Tier {{ military_tier }} visibility.</p>
+	{% endif %}
+</div>
