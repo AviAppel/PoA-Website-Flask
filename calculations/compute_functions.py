@@ -788,6 +788,17 @@ def compute_resource_excess(field, target, base_value, field_schema, overall_tot
 
     return excess_dict
 
+def compute_money_capacity(field, target, base_value, field_schema, overall_total_modifiers):
+    """Money capacity: base + the Money Capacity modifier + the Resource
+    Storage Capacity modifier with Money picked as its resource. The
+    modifier editor offers Money in that modifier's resource list, which
+    stores it as "money_storage_capacity"; money isn't one of the resources
+    in the resource storage tables, so without this it raised nothing."""
+    value = (base_value
+             + overall_total_modifiers.get("money_capacity", 0)
+             + overall_total_modifiers.get("money_storage_capacity", 0))
+    return int(value)
+
 def compute_nation_resource_storage_capacity(field, target, base_value, field_schema, overall_total_modifiers):
     storage_dict = {}
 
@@ -1429,6 +1440,7 @@ CUSTOM_COMPUTE_FUNCTIONS = {
     "naval_unit_capacity": compute_unit_capacity,
     "support_unit_capacity": compute_support_unit_capacity,
     "money_income": compute_money_income,
+    "money_capacity": compute_money_capacity,
     "resource_production": compute_resource_production,
     "resource_consumption": compute_resource_consumption,
     "resource_excess": compute_resource_excess,
