@@ -21,8 +21,8 @@
       "prosperity": {
         "bsonType": "enum",
         "label": "Prosperity",
-        "description": "The prosperity tier of this region, determining savior and ravager effects",
-        "enum": ["Wretched", "Despairing", "Struggling", "Hopeful"],
+        "description": "The prosperity tier of this region, determining savior and ravager effects. None means neither role has any effect here",
+        "enum": ["Wretched", "Despairing", "Struggling", "Hopeful", "None"],
         "default": "Hopeful"
       },
       "hopeful_session_count": {
