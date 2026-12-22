@@ -1,0 +1,136 @@
+{# Military tab pieces shared by nation pages (nation_owner.html) and mercenary
+   company pages (_mercenary_military_tab.html). #}
+
+{% macro active_wars_table(active_wars) %}
+{% if active_wars %}
+	<div style="margin-bottom:16px;">
+		<h3>Active Wars <span class="card-count">{{ active_wars|length }}</span></h3>
+		<div class="table-wrapper">
+		<table class="kh-table">
+			<thead><tr><th>War</th><th>Type</th><th>Stance</th><th>Opponent(s)</th><th>Declared</th></tr></thead>
+			<tbody>
+				{% for war in active_wars %}
+				<tr>
+					<td><a href="{{ war.link }}">{{ war.name }}</a></td>
+					<td>{{ war.war_type_display }}</td>
+					<td>{{ war.own_stance }}</td>
+					<td>{% for opp in war.opponents %}{{ opp.name }} ({{ opp.stance }}){% if not loop.last %}, {% endif %}{% endfor %}</td>
+					<td>Session {{ war.session_declared }}</td>
+				</tr>
+				{% endfor %}
+			</tbody>
+		</table>
+		</div>
+	</div>
+{% endif %}
+{% endmacro %}
+
+{#- Recruitment cost after discounts (calculate_unit_details stores it as
+    {"money": X}, or {} when the unit has none). Right-click shows the
+    base cost and each discount's origin (recruitment_cost_breakdown). -#}
+{%- macro recruit_cost_cell(details) -%}
+	{%- set _rc = (details.get("recruitment_cost") or {}).get("money") -%}
+	{%- set _rc_bd = details.get("recruitment_cost_breakdown") -%}
+	{%- if _rc is not none and _rc_bd -%}
+		{%- set _base_rc = (details.get("base_recruitment_cost") or {}).get("money", _rc) -%}
+		<td class="unit-stat-cell context-tooltip{% if _rc != _base_rc %} unit-stat-modified{% endif %}"
+			data-tooltip-title="Recruitment Cost"
+			data-breakdown='{{ _rc_bd | tojson }}'>${{ _rc|int if _rc == _rc|int else _rc }}</td>
+	{%- elif _rc is not none -%}
+		<td class="unit-stat-cell">${{ _rc|int if _rc == _rc|int else _rc }}</td>
+	{%- else -%}
+		<td class="unit-stat-cell unit-stat-na">—</td>
+	{%- endif -%}
+{%- endmacro -%}
+
+{%- macro stat_cell(eff, base, stat, breakdown) -%}
+{%- set ev = eff.get(stat) -%}
+{%- set bv = base.get(stat) -%}
+{%- set entries = breakdown.get(stat, []) -%}
+{%- if ev is not none -%}
+	{%- if entries -%}
+		{%- set bd_list = [{"label": "Base", "value": bv}] + entries -%}
+		<td class="unit-stat-cell unit-stat-modified context-tooltip"
+			data-tooltip-title="{{ stat | replace('_', ' ') | title }}"
+			data-breakdown='{{ bd_list | tojson }}'>{{ ev }}</td>
+	{%- else -%}
+		<td class="unit-stat-cell">{{ ev }}</td>
+	{%- endif -%}
+{%- else -%}
+	<td class="unit-stat-cell unit-stat-na">—</td>
+{%- endif -%}
+{%- endmacro -%}
+{%- macro unit_table(unit_details, counts_dict) %}
+<div style="overflow-x:auto;">
+<table class="jobs-table unit-army-table">
+	<thead>
+		<tr>
+			<th>Unit</th>
+			<th>#</th>
+			<th>Atk</th>
+			<th>Def</th>
+			<th>HP</th>
+			<th>Morale</th>
+			<th>Dmg</th>
+			<th>Retal</th>
+			<th>Range</th>
+			<th>Speed</th>
+			<th>Armor</th>
+			<th>Strength</th>
+			<th>Cost</th>
+			<th>Upkeep</th>
+		</tr>
+	</thead>
+	<tbody>
+		{% for unit_key, unit in unit_details.items() %}
+			{%- set s = unit.get("effective_stats", unit.get("base_stats", {})) -%}
+			{%- set b = unit.get("base_stats", {}) -%}
+			{%- set bd = unit.get("stat_breakdown", {}) -%}
+			{%- set _unit_count = counts_dict.get(unit_key, 0) -%}
+			<tr{% if not _unit_count %} class="unit-row-zero-count" style="display:none;"{% endif %}>
+				<td>{{ unit.display_name }}{% if unit.get("is_magical") %} <span class="unit-magic-tag" title="Magical unit">✦</span>{% endif %}</td>
+				<td class="unit-stat-cell">{{ _unit_count }}</td>
+				{{ stat_cell(s, b, "attack", bd) }}
+				{{ stat_cell(s, b, "defense", bd) }}
+				{{ stat_cell(s, b, "hp", bd) }}
+				{{ stat_cell(s, b, "morale", bd) }}
+				{{ stat_cell(s, b, "damage", bd) }}
+				{{ stat_cell(s, b, "retaliation_damage", bd) }}
+				{{ stat_cell(s, b, "range", bd) }}
+				{{ stat_cell(s, b, "speed", bd) }}
+				{{ stat_cell(s, b, "armor", bd) }}
+				<td class="unit-stat-cell" title="Combat power from stats alone (no cost/upkeep) -- same per-stat weights as the unit creator">{{ calculate_unit_strength(s, unit.get("melee", False), unit.get("cavalry", False), unit.get("ranged", False), unit.get("is_support", False)) }}</td>
+				{{ recruit_cost_cell(unit) }}
+				<td>
+					{% for resource, cost in unit.get("upkeep", {}).items() %}
+						{{ resource }}: {{ cost }}<br>
+					{% endfor %}
+				</td>
+			</tr>
+		{% endfor %}
+	</tbody>
+</table>
+</div>
+{%- endmacro %}
+
+{% macro zero_units_button() %}
+<button type="button" id="toggle-zero-units-btn" class="btn btn-primary" style="margin-bottom:12px;">Show All Units</button>
+{% endmacro %}
+
+{# Goes after the tables, inside #war-section. #}
+{% macro zero_units_script() %}
+<script>
+(function() {
+	var btn = document.getElementById('toggle-zero-units-btn');
+	if (!btn) return;
+	var showingAll = false;
+	btn.addEventListener('click', function() {
+		showingAll = !showingAll;
+		document.querySelectorAll('#war-section tr.unit-row-zero-count').forEach(function(row) {
+			row.style.display = showingAll ? '' : 'none';
+		});
+		btn.textContent = showingAll ? 'Hide Unrecruited Units' : 'Show All Units';
+	});
+})();
+</script>
+{% endmacro %}

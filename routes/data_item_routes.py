@@ -4,11 +4,12 @@ from helpers.data_helpers import get_data_on_category, get_data_on_item
 from helpers.change_helpers import request_change, approve_change, recalculate_object
 from helpers.render_helpers import get_linked_objects, get_linked_objects_parallel
 from helpers.form_helpers import validate_form_with_jsonschema
-from routes.nation_routes import edit_nation, nation_edit_request, nation_edit_approve
+from routes.nation_routes import edit_nation, nation_edit_request, nation_edit_approve, _fetch_active_wars_for_nation
 from app_core import category_data, mongo, rarity_rankings, json_data, find_dict_in_list, upload_bytes_to_s3
 from helpers.auth_helpers import admin_required
 from helpers.visibility_helpers import gate_item_view, gate_item_edit, ITEM_VIEW_FIELD_TIERS, is_item_owner
 from helpers.data_item_view_helpers import build_item_view
+from helpers.mercenary_military_helpers import build_mercenary_military
 from calculations.field_calculations import calculate_all_fields
 from pymongo import ASCENDING
 from bson import ObjectId
@@ -477,6 +478,27 @@ def _apply_artifact_list_visibility(items, preview_references):
 
     return visibility_bypassed
 
+def _mercenary_military_extras(mercenary, schema, visibility_level, visibility_bypassed):
+    """Template variables for a mercenary company's Military tab. Unit data is
+    only built for viewers allowed to see the company's units."""
+    tier = ITEM_VIEW_FIELD_TIERS["mercenaries"]["land_units"]
+    military = None
+    if visibility_bypassed or visibility_level >= tier:
+        military = build_mercenary_military(mercenary, schema)
+        # Its own wars, plus the ones it fights in for its patron.
+        wars = _fetch_active_wars_for_nation(str(mercenary["_id"]))
+        patron = str(mercenary.get("patron") or "")
+        if ObjectId.is_valid(patron):
+            own_links = {war["link"] for war in wars}
+            wars += [
+                {**war, "own_stance": f"{war['own_stance']} (via patron)".strip()}
+                for war in _fetch_active_wars_for_nation(patron)
+                if war["link"] not in own_links
+            ]
+        military["active_wars"] = sorted(wars, key=lambda war: war["name"])
+    return {"show_military_tab": True, "military": military, "military_tier": tier}
+
+
 @data_item_routes.route("/<data_type>/item/<item_ref>")
 def data_item(data_type, item_ref):
     schema, db, item = get_data_on_item(data_type, item_ref)
@@ -634,6 +656,10 @@ def data_item(data_type, item_ref):
             find_dict_in_list, json_data.get("scope_definitions", {}),
         )
 
+    military_extras = {}
+    if data_type == "mercenaries":
+        military_extras = _mercenary_military_extras(item, schema, visibility_level, visibility_bypassed)
+
     return render_template(
         template_name,
         title=item.get("name", str(item.get("_id", ""))),
@@ -657,6 +683,7 @@ def data_item(data_type, item_ref):
         **artifact_claim_extras,
         **disease_extras,
         **trade_route_extras,
+        **military_extras,
     )
 
 @data_item_routes.route("/<data_type>/edit")

@@ -371,6 +371,11 @@ def _fetch_active_wars_for_nation(nation_id_str):
         str(n["_id"]): n.get("name", "Unknown")
         for n in mongo.db.nations.find({"_id": {"$in": _to_object_ids(opponent_ids)}}, {"name": 1})
     }
+    # Mercenary companies can be participants too.
+    company_ids = opponent_ids - opponent_names.keys()
+    if company_ids:
+        for company in mongo.db.mercenaries.find({"_id": {"$in": _to_object_ids(company_ids)}}, {"name": 1}):
+            opponent_names[str(company["_id"])] = company.get("name", "Unknown")
 
     war_types = json_data.get("war_types", {})
     active_wars = []

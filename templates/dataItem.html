@@ -859,6 +859,14 @@
 	</div>
 	{% endif %}
 
+	{% if show_military_tab %}
+	<div class="tab-bar">
+		<button type="button" class="tab-btn active" data-tab="overview">Overview</button>
+		<button type="button" class="tab-btn" data-tab="military">Military</button>
+	</div>
+	<div class="tab-panel active" data-tab="overview">
+	{% endif %}
+
 	{% if item_view %}
 	{% if item_view.num_rows[:6] %}
 	<div class="stat-strip">
@@ -1054,6 +1062,31 @@
 		<h3>Trade Routes</h3>
 		{% include "trade_routes_section.html" with context %}
 	</div>
+	{% endif %}
+
+	{% if show_military_tab %}
+	</div>
+	{% include "_mercenary_military_tab.html" with context %}
+	<script>
+	(function() {
+		const tabBtns = document.querySelectorAll('.tab-bar .tab-btn');
+		const tabPanels = document.querySelectorAll('.tab-panel');
+
+		function activateTab(tabName) {
+			tabBtns.forEach(function(btn) { btn.classList.toggle('active', btn.dataset.tab === tabName); });
+			tabPanels.forEach(function(panel) { panel.classList.toggle('active', panel.dataset.tab === tabName); });
+		}
+
+		tabBtns.forEach(function(btn) {
+			btn.addEventListener('click', function() {
+				activateTab(btn.dataset.tab);
+				history.replaceState(null, '', '#' + btn.dataset.tab);
+			});
+		});
+
+		if (window.location.hash === '#military') activateTab('military');
+	})();
+	</script>
 	{% endif %}
 </div>
 {% endif %}
