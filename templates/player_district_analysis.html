@@ -23,8 +23,9 @@
                         <th>Synergy Active</th>
                         <th>Synergy Inactive</th>
                         <th>Active %</th>
-                        <th>Ancient %</th>
-                        <th>Classical %</th>
+                        <th>Tier 1 %</th>
+                        <th>Tier 2 %</th>
+                        <th>Tier 3 %</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -35,8 +36,9 @@
                             <td>{{ stats.active }}</td>
                             <td>{{ stats.inactive }}</td>
                             <td>{{ stats.active_pct }}%</td>
-                            <td>{{ stats.ancient_pct }}%</td>
-                            <td>{{ stats.classical_pct }}%</td>
+                            <td>{% if stats.tiers.values() | sum %}{{ stats.tier_pct[1] }}%{% else %}-{% endif %}</td>
+                            <td>{% if stats.tiers.values() | sum %}{{ stats.tier_pct[2] }}%{% else %}-{% endif %}</td>
+                            <td>{% if stats.tiers.values() | sum %}{{ stats.tier_pct[3] }}%{% else %}-{% endif %}</td>
                         </tr>
                     {% endfor %}
                 </tbody>
@@ -49,6 +51,8 @@
                 <thead>
                     <tr>
                         <th>District</th>
+                        <th>Category</th>
+                        <th>Tier</th>
                         <th>Total</th>
                         <th>Synergy Active</th>
                         <th>Synergy Inactive</th>
@@ -59,6 +63,8 @@
                     {% for stats in district_list %}
                         <tr>
                             <td>{{ stats.label }}</td>
+                            <td>{{ stats.category }}</td>
+                            <td>{{ stats.tier or '-' }}</td>
                             <td>{{ stats.total }}</td>
                             <td>{{ stats.active }}</td>
                             <td>{{ stats.inactive }}</td>
