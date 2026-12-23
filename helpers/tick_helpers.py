@@ -1909,6 +1909,20 @@ RULER_SUBTYPES = {
 _RULER_TYPES = list(RULER_TYPE_STATS.keys())
 
 
+def roll_ruler_type_and_attributes():
+    """(ruler type, [strength, strength], [weakness, weakness]) at random:
+    the type's own strength and weakness, then a strength from the four other
+    attributes and a weakness from the three left after that."""
+    character_type = random.choice(_RULER_TYPES)
+    req_strength = RULER_TYPE_STATS[character_type]["strength"]
+    req_weakness = RULER_TYPE_STATS[character_type]["weakness"]
+
+    remaining = [s for s in character_stats if s not in (req_strength, req_weakness)]
+    rand_strength = random.choice(remaining)
+    rand_weakness = random.choice([s for s in remaining if s != rand_strength])
+    return character_type, [req_strength, rand_strength], [req_weakness, rand_weakness]
+
+
 def _pick_succession_titles(succession_type, previous_leader):
     """Return a list of title keys based on succession type (possibly empty).
 
@@ -1977,18 +1991,8 @@ def generate_ai_character(org, org_schema, character_schema, previous_leader=Non
     caused a hard TickPartialCommitError, not just a silently-dropped
     write). Defaults to False for callers (e.g. generate_all_ai_rulers_tick)
     that pass a raw, not-yet-recalculated org."""
-    character_type = random.choice(_RULER_TYPES)
+    character_type, strengths, weaknesses = roll_ruler_type_and_attributes()
     character_subtype = random.choice(RULER_SUBTYPES[character_type])
-    req_strength = RULER_TYPE_STATS[character_type]["strength"]
-    req_weakness = RULER_TYPE_STATS[character_type]["weakness"]
-
-    remaining = [s for s in character_stats if s not in (req_strength, req_weakness)]
-    rand_strength = random.choice(remaining)
-    remaining_for_weakness = [s for s in remaining if s != rand_strength]
-    rand_weakness = random.choice(remaining_for_weakness)
-
-    strengths = [req_strength, rand_strength]
-    weaknesses = [req_weakness, rand_weakness]
 
     modifiers = []
     for s in strengths:

@@ -5,6 +5,7 @@ from flask import Blueprint, request, jsonify, g
 from app_core import category_data, json_data, mongo
 from helpers.auth_helpers import api_key_required
 from helpers.change_helpers import request_change
+from helpers.election_helpers import roll_election_candidates
 
 api_routes = Blueprint('api_routes', __name__)
 
@@ -824,3 +825,18 @@ def list_religions():
         })
     religions.sort(key=lambda r: r['name'].lower())
     return jsonify({'tenets': RELIGION_TENETS, 'religions': religions})
+
+
+@api_routes.route('/api/election', methods=['GET'])
+@api_key_required
+def roll_election():
+    """Two random candidates to rule ?nation=<exact name>, for the Discord
+    bot's /election: {"nation": "...", "candidates": [...]} (see
+    roll_election_candidates). A new roll every time; nothing is saved."""
+    name = (request.args.get('nation') or '').strip()
+    if not name:
+        return jsonify({'error': 'nation is required'}), 400
+    nation = category_data['nations']['database'].find_one({'name': name}, {'name': 1})
+    if not nation:
+        return jsonify({'error': f'Nation {name!r} not found'}), 404
+    return jsonify({'nation': nation['name'], 'candidates': roll_election_candidates(nation['_id'])})
