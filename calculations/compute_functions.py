@@ -1146,6 +1146,9 @@ def compute_age_status(field, target, base_value, field_schema, overall_total_mo
 
     return value
 
+# No character attribute cap can go above this, whatever raises it
+MAX_STAT_CAP = 10
+
 def compute_stat_cap(field, target, base_value, field_schema, overall_total_modifiers):
     stat_name = field[:-4]  # Remove "_cap" suffix
     value = base_value + overall_total_modifiers.get(field, 0) + overall_total_modifiers.get("stat_cap", 0)
@@ -1153,7 +1156,7 @@ def compute_stat_cap(field, target, base_value, field_schema, overall_total_modi
         value += 2 + overall_total_modifiers.get("stat_cap_bonus_for_strength", 0)
     elif stat_name in target.get("weaknesses", []):
         value -= 2 - overall_total_modifiers.get("stat_cap_bonus_for_weakness", 0)
-    return int(value)
+    return min(int(value), MAX_STAT_CAP)
 
 def compute_stat(field, target, base_value, field_schema, overall_total_modifiers):
     value = base_value + overall_total_modifiers.get(field, 0) + overall_total_modifiers.get("stats", 0)

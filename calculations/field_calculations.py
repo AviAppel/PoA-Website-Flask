@@ -8,7 +8,7 @@ from app_core import mongo, json_data, category_data
 from calculations.compute_functions import (
     compute_pop_count, compute_field, get_bandit_camp_income_contributions,
     get_bandit_camp_spawn_chance_unit_contributions, BANDIT_CAMP_SPAWN_CHANCE_FLOOR,
-    compute_resource_production,
+    compute_resource_production, MAX_STAT_CAP,
 )
 from calculations.scaling_methods import get_scaling_multiplier
 from bson.objectid import ObjectId
@@ -5717,6 +5717,10 @@ def compute_nation_breakdowns(
         elif stat_name in weaknesses:
             v = -(2 - overall_total_modifiers.get("stat_cap_bonus_for_weakness", 0))
             entries.append({"label": "Weakness Penalty", "value": v})
+
+        uncapped = int(sum(e["value"] for e in entries))
+        if uncapped > MAX_STAT_CAP:
+            entries.append({"label": "Uncapped Total", "value": uncapped})
 
         total = calculated_values.get(field)
         if total is not None:
