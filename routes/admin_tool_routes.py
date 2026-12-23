@@ -966,118 +966,115 @@ def player_law_analysis():
                          law_stats=law_stats, 
                          total_players=total_players)
 
+def _count_player_districts(nations):
+    """Count every district (regular and imperial) owned by the given nations,
+    and how many have an active synergy, following the same rules as
+    DistrictAdapter.collect / collect_nation_districts: a district's node comes
+    from its map tile, nomads meet a requirement with any node in their
+    territory, and a district without its lower-tier support gets no synergy.
+
+    Returns (district_list, category_list), both sorted by most common."""
+    from calculations.field_calculations import (
+        _resolve_def, get_district_inactive_reason, get_district_support_map,
+        nomad_territory_node_types, territory_synergy_applies,
+    )
+
+    # One query for all nations' node tiles, rather than one per nation
+    names = [nation["name"] for nation in nations if nation.get("name")]
+    territory_nodes = {}  # nation name -> {node type: count}
+    district_nodes = {}   # (nation name, district _id) -> node type
+    for tile in mongo.db.hex_map_tiles.find(
+        {"owner": {"$in": names}, "node": {"$exists": True, "$ne": None}},
+        {"owner": 1, "node": 1, "district": 1, "_id": 0},
+    ):
+        node = tile.get("node") or {}
+        node_type = node.get("resource_type") or node.get("value") or node.get("type")
+        if not node_type or node_type == "resource":
+            continue
+        counts = territory_nodes.setdefault(tile["owner"], {})
+        counts[node_type] = counts.get(node_type, 0) + 1
+        district_ref = tile.get("district")
+        if isinstance(district_ref, dict) and district_ref.get("id"):
+            district_nodes[(tile["owner"], district_ref["id"])] = node_type
+
+    category_names = {
+        c["key"]: c.get("display_name") or c["key"]
+        for c in mongo.db.district_categories.find({}, {"_id": 0}) if c.get("key")
+    }
+    districts, categories = {}, {}
+
+    def synergy_active(definition, node, nomad_nodes):
+        if "synergies" in definition:
+            requirements = [syn.get("requirement", "") for syn in definition["synergies"]]
+        else:
+            requirements = [definition.get("synergy_requirement", "")]
+        # Nomads: anywhere in territory. Everyone else: the district's own node.
+        nodes = nomad_nodes if nomad_nodes is not None else ({node} if node else set())
+        return any(territory_synergy_applies(req, nodes) for req in requirements)
+
+    def add(key, label, category_key, category_label, tier, active):
+        district = districts.setdefault(key, {"label": label, "category": category_label, "tier": tier, "active": 0, "inactive": 0})
+        category = categories.setdefault(category_key, {"label": category_label, "active": 0, "inactive": 0, "tiers": {1: 0, 2: 0, 3: 0}})
+        for stats in (district, category):
+            stats["active" if active else "inactive"] += 1
+        if tier in category["tiers"]:
+            category["tiers"][tier] += 1
+
+    for nation in nations:
+        name = nation.get("name", "")
+        nomad_nodes = nomad_territory_node_types(
+            {**nation, "_calc_cache": {"territory_node_counts": territory_nodes.get(name, {})}}
+        )
+        support_map = get_district_support_map(nation)
+
+        for district in nation.get("districts") or []:
+            if not isinstance(district, dict):
+                continue
+            key = district.get("def_key") or district.get("type")
+            if not key:
+                continue
+            definition = _resolve_def(district)
+            node = district_nodes.get((name, district.get("_id"))) or district.get("node", "")
+            active = (
+                not get_district_inactive_reason(nation, district, support_map=support_map)
+                and synergy_active(definition, node, nomad_nodes)
+            )
+            category = definition.get("category", "")
+            add(key, definition.get("display_name") or key, category,
+                category_names.get(category, category) or "Unknown", definition.get("tier"), active)
+
+        imperial = nation.get("imperial_district") or {}
+        if nation.get("empire", False) and imperial.get("type"):
+            definition = json_data["nation_imperial_districts"].get(imperial["type"], {})
+            add(("imperial", imperial["type"]), definition.get("display_name") or imperial["type"],
+                ("imperial",), "Imperial", None,
+                synergy_active(definition, imperial.get("node", ""), nomad_nodes))
+
+    for stats in [*districts.values(), *categories.values()]:
+        stats["total"] = stats["active"] + stats["inactive"]
+        stats["active_pct"] = round(stats["active"] / stats["total"] * 100, 1)
+    for stats in categories.values():
+        stats["tier_pct"] = {tier: round(n / stats["total"] * 100, 1) for tier, n in stats["tiers"].items()}
+
+    def most_common(stats):
+        return sorted(stats.values(), key=lambda item: (-item["total"], item["label"]))
+
+    return most_common(districts), most_common(categories)
+
+
 @admin_tool_routes.route("/player_district_analysis")
 @admin_required
 def player_district_analysis():
     schema, db = get_data_on_category("nations")
     player_nations = list(db.find({"has_player": True}).sort("name", ASCENDING))
-
-    if not player_nations:
-        return render_template(
-            "player_district_analysis.html",
-            district_stats={},
-            total_players=0,
-            total_districts=0,
-        )
-
-    def synergy_matches(node, requirement):
-        if not node:
-            return False
-        if isinstance(requirement, list):
-            return "any" in requirement or node in requirement
-        return requirement == "any" or node == requirement
-
-    def get_synergies(dd):
-        if "synergies" in dd:
-            return dd["synergies"]
-        req = dd.get("synergy_requirement", "")
-        mods = dd.get("synergy_modifiers", {})
-        if req or mods:
-            return [{"requirement": req}]
-        return []
-
-    district_stats = {}
-    category_stats = {}
-    total_districts = 0
-    imperial_data = json_data["nation_imperial_districts"]
-
-    for nation in player_nations:
-        if nation.get("empire", False):
-            imperial = nation.get("imperial_district", {})
-            imperial_type = imperial.get("type", "")
-            imperial_node = imperial.get("node", "")
-            if imperial_type:
-                imperial_dd = imperial_data.get(imperial_type, {})
-                synergy_active = any(synergy_matches(imperial_node, syn.get("requirement", "")) for syn in get_synergies(imperial_dd))
-                key = f"Imperial: {imperial_type}"
-                label = imperial_data.get(imperial_type, {}).get("name", key)
-                stats = district_stats.setdefault(
-                    key,
-                    {"label": label, "active": 0, "inactive": 0},
-                )
-                if synergy_active:
-                    stats["active"] += 1
-                else:
-                    stats["inactive"] += 1
-                total_districts += 1
-
-                category_label = label
-                tier_label = ""
-                for prefix, tier in (("Ancient ", "Ancient"), ("Classical ", "Classical"), ("ancient_", "Ancient"), ("classical_", "Classical")):
-                    if category_label.startswith(prefix):
-                        category_label = category_label[len(prefix):]
-                        tier_label = tier
-                        break
-                category_label = category_label.lower()
-                category_entry = category_stats.setdefault(
-                    category_label,
-                    {
-                        "label": category_label,
-                        "active": 0,
-                        "inactive": 0,
-                        "ancient": 0,
-                        "classical": 0,
-                    },
-                )
-                if synergy_active:
-                    category_entry["active"] += 1
-                else:
-                    category_entry["inactive"] += 1
-                if tier_label == "Ancient":
-                    category_entry["ancient"] += 1
-                elif tier_label == "Classical":
-                    category_entry["classical"] += 1
-
-    for stats in district_stats.values():
-        total = stats["active"] + stats["inactive"]
-        stats["total"] = total
-        stats["active_pct"] = round((stats["active"] / total) * 100, 1) if total else 0
-    for stats in category_stats.values():
-        total = stats["active"] + stats["inactive"]
-        stats["total"] = total
-        stats["active_pct"] = round((stats["active"] / total) * 100, 1) if total else 0
-        stats["ancient_pct"] = round((stats["ancient"] / total) * 100, 1) if total else 0
-        stats["classical_pct"] = round((stats["classical"] / total) * 100, 1) if total else 0
-
-    category_list = sorted(
-        category_stats.values(),
-        key=lambda item: (item.get("total", 0), item.get("label", "")),
-        reverse=True,
-    )
-    district_list = sorted(
-        district_stats.values(),
-        key=lambda item: (item.get("total", 0), item.get("label", "")),
-        reverse=True,
-    )
+    district_list, category_list = _count_player_districts(player_nations)
 
     return render_template(
         "player_district_analysis.html",
-        district_stats=district_stats,
-        category_stats=category_stats,
         category_list=category_list,
         district_list=district_list,
         total_players=len(player_nations),
-        total_districts=total_districts,
+        total_districts=sum(stats["total"] for stats in district_list),
     )
 
 @admin_tool_routes.route("/recalculate_all_objects")
