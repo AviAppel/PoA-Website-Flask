@@ -1140,6 +1140,12 @@ h1, h2 {
     min-width: 120px;
 }
 
+.stacked-buttons {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
 /* Make buttons more compact in tables */
 .btn {
     padding: 4px 8px;

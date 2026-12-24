@@ -719,15 +719,24 @@
 {% endmacro %}
 
 
+{% macro _ai_reviewed_badge() %}
+<span class="ai-review-mode ai-review-mode-dry_run" title="A background AI reviewer has looked at this change — see its own page for what it decided and why.">AI-reviewed</span>
+{% endmacro %}
+
+
+{# show_actions is set on the pending lists only. Those skip the Change Type
+   and Status columns, and show the collection and target in one column. #}
 {% macro render_changes_table(changes, preview_references, target_schemas, view_access_level, show_actions=false, visibility_bypassed=false) %}
 <table class="info-table changes-table">
     <thead>
         <tr>
             <th>ID</th>
-            <th>Target Collection</th>
+            {% if not show_actions %}<th>Target Collection</th>{% endif %}
             <th>Target</th>
+            {% if not show_actions %}
             <th>Change Type</th>
             <th>Status</th>
+            {% endif %}
             <th class="changes-column">Changes</th>
             <th class="reason-column">Reason</th>
             <th>Time</th>
@@ -756,8 +765,9 @@
             {% endif %}
             <tr>
                 <td><a href="/changes/item/{{ change._id }}">{{ change._id }}</a></td>
-                <td>{{ change.target_collection }}</td>
+                {% if not show_actions %}<td>{{ change.target_collection }}</td>{% endif %}
                 <td>
+                    {% if show_actions %}{{ change.target_collection }}:<br>{% endif %}
                     {% if change.target_collection in preview_references and change.target|string in preview_references[change.target_collection] %}
                         <a href="{{ preview_references[change.target_collection][change.target|string]['link'] }}">
                             {{ preview_references[change.target_collection][change.target|string]['name'] }}
@@ -768,14 +778,17 @@
                     {% if vis_tier is not none and vis_tier < 4 %}
                         <div style="font-size:0.75em;color:#888;margin-top:2px;">Visibility tier {{ vis_tier }}</div>
                     {% endif %}
+                    {% if show_actions and change.get("ai_reviewed") %}
+                        <div>{{ _ai_reviewed_badge() }}</div>
+                    {% endif %}
                 </td>
+                {% if not show_actions %}
                 <td>{{ change.change_type }}</td>
                 <td>
                     {{ change.status }}
-                    {% if change.get("ai_reviewed") %}
-                        <span class="ai-review-mode ai-review-mode-dry_run" title="A background AI reviewer has looked at this change — see its own page for what it decided and why.">AI-reviewed</span>
-                    {% endif %}
+                    {% if change.get("ai_reviewed") %}{{ _ai_reviewed_badge() }}{% endif %}
                 </td>
+                {% endif %}
                 <td class="changes-column wrap-content">
                     {% if vis_tier is not none and vis_tier < 2 %}
                         <span style="color:#888;font-style:italic;">Details require visibility tier 2+</span>
@@ -840,7 +853,7 @@
                     {% endif %}
                 </td>
                 {% if show_actions and g.user.is_admin %}
-                <td class="action-buttons">
+                <td>
                     {# A single empty form, referenced by id from both the
                        checkboxes rendered in the Changes cell above (via
                        the "form" attribute — standard HTML5, lets a field
@@ -848,8 +861,10 @@
                        the buttons below, so one submit carries every
                        checked "units" value for this row's change. #}
                     <form method="POST" id="change-form-{{ change._id }}"></form>
-                    <button type="submit" form="change-form-{{ change._id }}" formaction="/changes/item/{{ change._id }}/approve" class="btn btn-approve">Approve</button>
-                    <button type="submit" form="change-form-{{ change._id }}" formaction="/changes/item/{{ change._id }}/deny" class="btn btn-deny">Deny</button>
+                    <div class="stacked-buttons">
+                        <button type="submit" form="change-form-{{ change._id }}" formaction="/changes/item/{{ change._id }}/approve" class="btn btn-approve">Approve</button>
+                        <button type="submit" form="change-form-{{ change._id }}" formaction="/changes/item/{{ change._id }}/deny" class="btn btn-deny">Deny</button>
+                    </div>
                 </td>
                 {% endif %}
             </tr>
