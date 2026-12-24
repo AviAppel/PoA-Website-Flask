@@ -856,6 +856,9 @@
         {% endfor %}
     </tbody>
 </table>
+{% if show_actions and g.user.is_admin %}
+<script src="{{ url_for('static', filename='js/change-actions.js') }}" defer></script>
+{% endif %}
 <script>
 // Initialize once per page
 (function() {

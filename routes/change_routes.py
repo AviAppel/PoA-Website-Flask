@@ -1,4 +1,4 @@
-from flask import Blueprint, render_template, redirect, flash, g, request
+from flask import Blueprint, render_template, redirect, flash, g, request, jsonify, get_flashed_messages
 from helpers.auth_helpers import admin_required
 from helpers.data_helpers import get_data_on_category, get_data_on_item
 from helpers.render_helpers import get_linked_objects
@@ -303,6 +303,26 @@ def request_ai_review_route(item_ref):
     return redirect(request.referrer or "/changes")
 
 
+def _change_action_reply(item_ref):
+    """What an approve or deny route returns. The pending lists send these in
+    the background (static/js/change-actions.js) and get the change's status
+    now, plus anything the moderator should know. A plain form submit goes back
+    to the page it came from, with the messages flashed there."""
+    if request.headers.get("X-Requested-With") != "fetch":
+        return redirect(request.referrer or "/changes")
+
+    # Take the messages, so they don't also appear on the next page loaded.
+    errors = [message for category, message in get_flashed_messages(with_categories=True) if category == "error"]
+    change = None
+    if ObjectId.is_valid(item_ref):
+        change = mongo.db.changes.find_one({"_id": ObjectId(item_ref)}, {"status": 1, "partial": 1})
+    status = change.get("status") if change else None
+    message = " ".join(errors)
+    if not message and change and change.get("partial"):
+        message = "The unticked parts are still pending. Refresh to see them."
+    return jsonify({"status": status, "message": message})
+
+
 @change_routes.route("/changes/item/<item_ref>/approve", methods=["POST"])
 @admin_required
 def approve_change_route(item_ref):
@@ -323,7 +343,7 @@ def approve_change_route(item_ref):
     except Exception as e:
         flash(f"Error approving change: {e}", "error")
 
-    return redirect(request.referrer or "/changes")
+    return _change_action_reply(item_ref)
 
 @change_routes.route("/changes/item/<item_ref>/force-approve", methods=["POST"])
 @admin_required
@@ -348,11 +368,11 @@ def deny_change_route(item_ref):
         if deny_change(change_id, selected_paths=selected_paths):
             flash(f"Change #{item_ref} has been denied.", "success")
         else:
-            flash(f"Could not deny change #{item_ref}.", "error")
+            flash("This change was already handled, so it wasn't denied.", "error")
     except Exception as e:
         flash(f"Error denying change: {e}", "error")
 
-    return redirect(request.referrer or "/changes")
+    return _change_action_reply(item_ref)
 
 @change_routes.route("/changes/edit/<item_ref>")
 def change_edit(item_ref):

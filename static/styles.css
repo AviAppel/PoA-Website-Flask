@@ -1406,6 +1406,41 @@ h1, h2 {
     color: #ccc;
 }
 
+/* Approve/Deny in place (static/js/change-actions.js) */
+.change-busy .btn,
+.change-busy input,
+.change-done input { pointer-events: none; }
+.change-busy .btn:not(.btn-loading),
+.change-done input { opacity: .45; }
+.btn-loading {
+    position: relative;
+    color: transparent !important;
+}
+.btn-loading::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: 1em;
+    height: 1em;
+    border: 2px solid var(--text);
+    border-top-color: transparent;
+    border-radius: 50%;
+    animation: change-spin .8s linear infinite;
+}
+@keyframes change-spin { to { transform: rotate(360deg); } }
+.change-result { font-weight: 600; }
+.change-result-approved { color: var(--pos); }
+.change-result-rejected,
+.change-error { color: var(--crit); }
+.change-note { color: var(--text-dim); }
+.change-error,
+.change-note { font-size: .85em; width: 120px; white-space: normal; }
+/* Messages go below the buttons instead of stretching them */
+.action-buttons:has(> .change-error, > .change-note) { flex-wrap: wrap; align-items: flex-start; }
+.action-buttons > .change-error,
+.action-buttons > .change-note { flex: 0 0 200px; }
+
 .no-changes {
     color: #555;
     font-style: italic;

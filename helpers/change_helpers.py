@@ -1101,6 +1101,10 @@ def approve_change(change_id, selected_paths=None):
     # for the transactional rewrite below; unchanged from before.
     change = mongo.db.changes.find_one({"_id": change_id})
     if change is not None and change.get("target_collection") == "hex_map":
+        handled = _already_handled_message(change)
+        if handled:
+            flash(handled, "error")
+            return False
         changes_collection = mongo.db.changes
         now = datetime.now(timezone.utc)
         global_modifiers = mongo.db["global_modifiers"].find_one({"name": "global_modifiers"})
@@ -1115,6 +1119,15 @@ def approve_change(change_id, selected_paths=None):
     except _ChangeApprovalRejected as e:
         flash(e.message, "error")
         return False
+
+
+def _already_handled_message(change):
+    """Why `change` can't be approved because it isn't Pending any more, e.g.
+    another moderator got to it first. None if it's still Pending."""
+    status = change.get("status", "Pending")
+    if status == "Pending":
+        return None
+    return f"This change was already handled: it is {'Denied' if status == 'Rejected' else status}."
 
 
 def _approve_change_in_session(change_id, approver, session, selected_paths=None):
@@ -1135,6 +1148,9 @@ def _approve_change_in_session(change_id, approver, session, selected_paths=None
     change = changes_collection.find_one({"_id": change_id}, session=session)
     if change is None:
         raise _ChangeApprovalRejected("Change not found.")
+    handled = _already_handled_message(change)
+    if handled:
+        raise _ChangeApprovalRejected(handled)
     target_collection = category_data[change["target_collection"]]["database"]
 
     if change["change_type"] == "Add":
@@ -1648,7 +1664,10 @@ def deny_change(change_id, selected_paths=None):
     target collection at all, only the change document's own status), so
     it only applies to Update changes (Add/Remove have no "units" of their
     own to split, matching approve_change's scoping). Empty/None denies
-    the whole change at once, exactly as before this existed."""
+    the whole change at once, exactly as before this existed.
+
+    Returns False, changing nothing, if the change isn't Pending any more:
+    marking an approved change Rejected would hide that it was applied."""
     denier = mongo.db.players.find_one({"id": g.user["id"]})
     if denier is None or not denier.get("is_admin", False):
         return False
@@ -1667,8 +1686,9 @@ def deny_change(change_id, selected_paths=None):
         "session_number": session_number,
     }
 
+    split_into = None
     if selected_paths:
-        change = changes_collection.find_one({"_id": change_id})
+        change = changes_collection.find_one({"_id": change_id, "status": "Pending"})
         if change is not None and change.get("change_type") == "Update":
             selected_before, selected_after, remaining_before, remaining_after = _partition_units(
                 change.get("before_requested_data", {}), change.get("after_requested_data", {}), selected_paths,
@@ -1680,7 +1700,11 @@ def deny_change(change_id, selected_paths=None):
                 update_fields["before_requested_data"] = selected_before
                 update_fields["after_requested_data"] = selected_after
 
-    changes_collection.update_one({"_id": change_id}, {"$set": update_fields})
+    result = changes_collection.update_one({"_id": change_id, "status": "Pending"}, {"$set": update_fields})
+    if not result.matched_count:
+        if split_into is not None:  # handled by someone else just now
+            changes_collection.delete_one({"_id": split_into})
+        return False
     return True
 
 def rescind_change(change_id):
