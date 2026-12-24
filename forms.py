@@ -1,14 +1,32 @@
 from flask_wtf import FlaskForm
-from wtforms import Field, StringField, TextAreaField, IntegerField, FloatField, BooleanField, SelectField, SelectMultipleField
+from wtforms import Field, StringField, TextAreaField, FloatField, BooleanField, SelectField, SelectMultipleField
 from wtforms import FieldList, FormField, HiddenField, SubmitField, MultipleFileField, Form
+from wtforms import IntegerField as _IntegerField
 from wtforms import widgets
 from wtforms.validators import DataRequired, NumberRange, Optional, ValidationError
 from bson import ObjectId
 from app_core import json_data, category_data
 from helpers.form_helpers import wtforms_validate_name
+from helpers.tech_helpers import whole_tech_cost
 import json
 from copy import deepcopy
 from calculations.field_calculations import calculate_all_fields
+
+class IntegerField(_IntegerField):
+    """IntegerField that can read back a whole number stored as a decimal: 6.0
+    is put in the box as "6.0", which WTForms rejects, leaving None — so
+    saving the page untouched recorded "6.0 -> None"."""
+
+    def process_formdata(self, valuelist):
+        if valuelist:
+            try:
+                number = float(valuelist[0])
+                if number.is_integer():
+                    valuelist = [str(int(number))]
+            except (TypeError, ValueError):
+                pass
+        super().process_formdata(valuelist)
+
 
 class FormGenerator:
     """Singleton class to manage form generation and caching"""
@@ -686,7 +704,7 @@ class IndividualTechDict(Form):
         cat_modifier = (nation.get("technology_category_cost_modifiers", {}) or {}).get(category, 0)
         self.cost.data = base_cost + nation.get("technology_cost_modifier", 0) + cat_modifier
         min_cost = (base_cost + 1) // 2
-        self.cost.data = max(self.cost.data, nation.get("technology_cost_minimum", 0), min_cost)
+        self.cost.data = whole_tech_cost(max(self.cost.data, nation.get("technology_cost_minimum", 0), min_cost))
 
     def load_form_from_item(self, name, item, schema):
         """Loads form data from a database item"""

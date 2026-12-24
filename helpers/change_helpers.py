@@ -8,6 +8,7 @@ from pymongo import ReturnDocument
 from app_core import mongo, category_data, json_data, extract_discord_links
 from flask import g, flash, current_app, has_request_context
 from calculations.field_calculations import calculate_all_fields, purge_invalid_district_jobs
+from helpers.tech_helpers import whole_tech_cost
 from copy import deepcopy
 from bson import ObjectId
 
@@ -282,7 +283,7 @@ def _update_tech_costs(nation):
         category = (tech_def.get("type") or "").lower()
         cat_modifier = category_modifiers.get(category, 0)
         min_cost = (base_cost + 1) // 2
-        tech_data["cost"] = max(base_cost + cost_modifier + cat_modifier, min_cost)
+        tech_data["cost"] = whole_tech_cost(max(base_cost + cost_modifier + cat_modifier, min_cost))
 
 
 def _log_nation_recalculation_timing(nation, total_ms, instrumentation):

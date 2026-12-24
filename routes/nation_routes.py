@@ -1066,6 +1066,31 @@ def edit_nation(item_ref):
 RETIRED_TEMPERAMENTS = {"Player"}
 
 
+def _drop_unedited_form_filler(form_data, nation):
+    """Remove values the player never had a box for, so they aren't recorded
+    as changes (see tests/test_nation_edit_phantom_changes.py).
+
+    The page only has boxes for jobs and units the nation can use now. The
+    form fills in the rest itself: {} when there are no boxes at all (read as
+    clearing every stored count), or 0 for boxes left on the shared form class
+    by other nations. Every tech has a box, so one the nation has no record of
+    comes back as a new, untouched entry."""
+    for field in ("jobs", "land_units", "naval_units", "support_units"):
+        if isinstance(form_data.get(field), dict):
+            form_data[field] = {k: v for k, v in form_data[field].items() if f"{field}-{k}" in request.form}
+            if not form_data[field]:
+                del form_data[field]
+
+    if isinstance(form_data.get("technologies"), dict):
+        stored = nation.get("technologies") or {}
+        form_data["technologies"] = {
+            key: tech for key, tech in form_data["technologies"].items()
+            if key in stored or tech.get("investing") or tech.get("researched") or tech.get("cost_manually_set")
+        }
+        if not form_data["technologies"]:
+            del form_data["technologies"]
+
+
 def _drop_retired_temperament(form_data, schema):
     """Leave a retired temperament out of the submitted data, so saving
     keeps the nation's stored value instead of failing validation. Only
@@ -1153,6 +1178,7 @@ def nation_edit_request(item_ref):
 
     _restore_live_district_upgrades(form_data, nation)
     _drop_retired_temperament(form_data, schema)
+    _drop_unedited_form_filler(form_data, nation)
 
     # Validate only the stripped fields (partial update — skip required-field check).
     valid, error = validate_form_with_jsonschema(form, schema, data=form_data, partial=True)
@@ -1247,6 +1273,7 @@ def nation_edit_approve(item_ref):
 
     _restore_live_district_upgrades(form_data, nation)
     _drop_retired_temperament(form_data, schema)
+    _drop_unedited_form_filler(form_data, nation)
 
     valid, error = validate_form_with_jsonschema(form, schema, data=form_data, partial=is_partial)
     if not valid:
@@ -1321,7 +1348,8 @@ def nation_edit_jobs_approve(item_ref):
     form_data = form.data.copy()
     form_data.pop('csrf_token', None)
     form_data.pop('submit', None)
-    
+    _drop_unedited_form_filler(form_data, nation)
+
     change_id = request_change(
         data_type="nations",
         item_id=nation["_id"],

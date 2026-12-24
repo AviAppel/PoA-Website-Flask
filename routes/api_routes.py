@@ -3,6 +3,7 @@ from copy import deepcopy
 from bson import ObjectId
 from flask import Blueprint, request, jsonify, g
 from app_core import category_data, json_data, mongo
+from helpers.tech_helpers import whole_tech_cost
 from helpers.auth_helpers import api_key_required
 from helpers.change_helpers import request_change
 from helpers.election_helpers import roll_election_candidates
@@ -665,7 +666,7 @@ def _tech_cost(nation, key, entry):
         category = (tech_def.get('type') or '').lower()
         cat_modifier = (nation.get('technology_category_cost_modifiers') or {}).get(category, 0)
         cost = base_cost + (nation.get('technology_cost_modifier') or 0) + cat_modifier
-        return max(cost, nation.get('technology_cost_minimum') or 0, (base_cost + 1) // 2)
+        return whole_tech_cost(max(cost, nation.get('technology_cost_minimum') or 0, (base_cost + 1) // 2))
     return max(stored, (base_cost + 1) // 2) if base_cost > 0 else stored
 
 
