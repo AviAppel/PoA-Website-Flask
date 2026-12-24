@@ -489,6 +489,20 @@
     {% endif %}
 {% endmacro %}
 
+{# Long text fields, shown as one text with what was removed and added
+   highlighted instead of "old → new". #}
+{% set _TEXT_DIFF_FIELDS = ["effect_description"] %}
+
+{% macro _text_diff(before_value, after_value) -%}
+<div class="text-diff">
+{%- for kind, text in before_value | text_diff(after_value) -%}
+    {%- if kind == "removed" -%}<del class="text-diff-removed" title="Removed">{{ text }}</del>
+    {%- elif kind == "added" -%}<ins class="text-diff-added" title="Added">{{ text }}</ins>
+    {%- else -%}{{ text }}{%- endif -%}
+{%- endfor -%}
+</div>
+{%- endmacro %}
+
 {% macro render_field_change(before_value, after_value, view_access_level, field_schema=None, collection_name=None, preview_references=None, selectable=false, path_prefix="", form_id=none, drift_conflicts=none) %}
     {% if field_schema and field_schema.get("view_access_level", 0) > view_access_level %}
         <span class="restricted-field">Restricted content</span>
@@ -555,6 +569,9 @@
                 <a href="{{ preview_references[collection_name][after_id]['link'] }}">{{ preview_references[collection_name][after_id]['name'] }}</a>
             {% else %}None{% endif %}
         </span>
+
+    {% elif path_prefix in _TEXT_DIFF_FIELDS %}
+        {{ _text_diff(before_value, after_value) }}
 
     {% else %}
         {# Plain scalar #}

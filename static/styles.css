@@ -48,6 +48,12 @@
   --done:         #5a7a44;   /* researched-tech pill fill */
   --avail:        #8aa86a;   /* available-tech pill border */
   --avail-text:   #c8dcae;
+
+  /* Removed/added text in a change (.text-diff) */
+  --diff-removed-bg:   #6b2620;
+  --diff-removed-text: #ffd9d2;
+  --diff-added-bg:     #2b5526;
+  --diff-added-text:   #d9f7cd;
 }
 
 :root[data-theme="light"] {
@@ -80,6 +86,11 @@
   --done:         #3f5a2a;
   --avail:        #5a7a3a;
   --avail-text:   #3a5024;
+
+  --diff-removed-bg:   #f6c3ba;
+  --diff-removed-text: #6e1509;
+  --diff-added-bg:     #bfe3b0;
+  --diff-added-text:   #1c4711;
 }
 
 :root {
@@ -1411,6 +1422,22 @@ h1, h2 {
     font-style: italic;
     font-size: 0.85em;
 }
+
+.text-diff {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--text);
+}
+.text-diff-removed,
+.text-diff-added {
+    text-decoration: none;
+    border-radius: 3px;
+    padding: 0 2px;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+}
+.text-diff-removed { background: var(--diff-removed-bg); color: var(--diff-removed-text); }
+.text-diff-added   { background: var(--diff-added-bg); color: var(--diff-added-text); }
 
 .field-added   { color: #4CAF50; }
 .field-removed { color: #f44336; }

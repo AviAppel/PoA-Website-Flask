@@ -29,6 +29,7 @@ app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=30)
 
 # Allow negative integers in URL routes (needed for flat-top hex axial coordinates)
 from werkzeug.routing import IntegerConverter
+from helpers.text_diff_helpers import text_diff
 class SignedIntConverter(IntegerConverter):
     regex = r'-?\d+'
 app.url_map.converters['signed_int'] = SignedIntConverter
@@ -179,6 +180,9 @@ def format_discord_link(text):
     # Replace Discord links with formatted HTML
     formatted_text = re.sub(DISCORD_LINK_PATTERN, replace_link, str(text))
     return formatted_text
+
+
+app.add_template_filter(text_diff)
 
 
 @app.template_filter('summarize_drift_value')
