@@ -654,8 +654,14 @@ h1, h2 {
 
 /* Army unit table — stat columns are centered and compact */
 .unit-army-table thead th,
-.unit-army-table tbody td {
+.unit-army-table tbody td,
+.unit-army-table tfoot td {
     white-space: nowrap;
+}
+.unit-army-table .unit-total-row td {
+    border-top: 2px solid var(--border-strong);
+    color: var(--text);
+    font-weight: 700;
 }
 .unit-army-table .unit-stat-cell {
     text-align: center;

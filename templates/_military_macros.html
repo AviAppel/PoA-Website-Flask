@@ -60,7 +60,17 @@
 	<td class="unit-stat-cell unit-stat-na">—</td>
 {%- endif -%}
 {%- endmacro -%}
+{#- Whole numbers without a trailing .0 -#}
+{%- macro total_number(value) -%}
+	{%- set _v = value | round(2) -%}
+	{{ _v | int if _v == _v | int else _v }}
+{%- endmacro -%}
+
+{#- Rows list values per unit; the Total row is the sum over all recruited
+    units, i.e. each unit's value times how many there are. -#}
 {%- macro unit_table(unit_details, counts_dict) %}
+{%- set total = namespace(units=0, strength=0, cost=0) -%}
+{%- set total_upkeep = {} -%}
 <div style="overflow-x:auto;">
 <table class="jobs-table unit-army-table">
 	<thead>
@@ -87,6 +97,14 @@
 			{%- set b = unit.get("base_stats", {}) -%}
 			{%- set bd = unit.get("stat_breakdown", {}) -%}
 			{%- set _unit_count = counts_dict.get(unit_key, 0) -%}
+			{%- set _strength = calculate_unit_strength(s, unit.get("melee", False), unit.get("cavalry", False), unit.get("ranged", False), unit.get("is_support", False)) -%}
+			{%- set _n = _unit_count or 0 -%}
+			{%- set total.units = total.units + _n -%}
+			{%- set total.strength = total.strength + _strength * _n -%}
+			{%- set total.cost = total.cost + ((unit.get("recruitment_cost") or {}).get("money") or 0) * _n -%}
+			{%- for resource, cost in unit.get("upkeep", {}).items() -%}
+				{%- set _ = total_upkeep.update({resource: total_upkeep.get(resource, 0) + (cost or 0) * _n}) -%}
+			{%- endfor -%}
 			<tr{% if not _unit_count %} class="unit-row-zero-count" style="display:none;"{% endif %}>
 				<td>{{ unit.display_name }}{% if unit.get("is_magical") %} <span class="unit-magic-tag" title="Magical unit">✦</span>{% endif %}</td>
 				<td class="unit-stat-cell">{{ _unit_count }}</td>
@@ -99,7 +117,7 @@
 				{{ stat_cell(s, b, "range", bd) }}
 				{{ stat_cell(s, b, "speed", bd) }}
 				{{ stat_cell(s, b, "armor", bd) }}
-				<td class="unit-stat-cell" title="Combat power from stats alone (no cost/upkeep) -- same per-stat weights as the unit creator">{{ calculate_unit_strength(s, unit.get("melee", False), unit.get("cavalry", False), unit.get("ranged", False), unit.get("is_support", False)) }}</td>
+				<td class="unit-stat-cell" title="Combat power from stats alone (no cost/upkeep) -- same per-stat weights as the unit creator">{{ _strength }}</td>
 				{{ recruit_cost_cell(unit) }}
 				<td>
 					{% for resource, cost in unit.get("upkeep", {}).items() %}
@@ -109,6 +127,20 @@
 			</tr>
 		{% endfor %}
 	</tbody>
+	<tfoot>
+		<tr class="unit-total-row">
+			<td>Total</td>
+			<td class="unit-stat-cell">{{ total_number(total.units) }}</td>
+			<td colspan="9"></td>
+			<td class="unit-stat-cell">{{ total_number(total.strength) }}</td>
+			<td class="unit-stat-cell">${{ total_number(total.cost) }}</td>
+			<td>
+				{% for resource, cost in total_upkeep.items() if cost %}
+					{{ resource }}: {{ total_number(cost) }}<br>
+				{% endfor %}
+			</td>
+		</tr>
+	</tfoot>
 </table>
 </div>
 {%- endmacro %}
