@@ -487,6 +487,32 @@ def get_item_visibility(
     return (tier, False)
 
 
+def get_mercenary_list_visibility(companies, *, user, is_non_player_admin):
+    """({company _id: visibility tier}, visibility_bypassed) for a list of
+    mercenary companies: get_item_visibility's rules, without its separate
+    owner lookups for every company. Logs an explicit admin bypass."""
+    from calculations.visibility import get_viewer_nations, compute_mercenary_visibility
+
+    explicit_bypass = _is_bypass_requested(user)
+    if is_non_player_admin or getattr(g, "is_non_player_rp_mod", False) or explicit_bypass:
+        if explicit_bypass:
+            log_visibility_bypass(page_url=request.url, source="mercenaries_list", user=user)
+        return {company["_id"]: 4 for company in companies}, True
+
+    own = set()
+    player = mongo.db.players.find_one({"id": user.get("id")}, {"_id": 1}) if user else None
+    if player:
+        own = {str(character.get("ruling_nation_org")) for character in mongo.db.characters.find(
+            {"player": str(player["_id"])}, {"ruling_nation_org": 1})}
+
+    viewer_nations = get_viewer_nations(user)
+    return {
+        company["_id"]: 4 if str(company["_id"]) in own or not get_nation_id_for_item("mercenaries", company)
+        else compute_mercenary_visibility(viewer_nations, company)
+        for company in companies
+    }, False
+
+
 # ---------------------------------------------------------------------------
 # Bypass logging
 # ---------------------------------------------------------------------------

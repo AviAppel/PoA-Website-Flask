@@ -7,9 +7,11 @@ from helpers.form_helpers import validate_form_with_jsonschema
 from routes.nation_routes import edit_nation, nation_edit_request, nation_edit_approve, _fetch_active_wars_for_nation
 from app_core import category_data, mongo, rarity_rankings, json_data, find_dict_in_list, upload_bytes_to_s3
 from helpers.auth_helpers import admin_required
-from helpers.visibility_helpers import gate_item_view, gate_item_edit, ITEM_VIEW_FIELD_TIERS, is_item_owner
+from helpers.visibility_helpers import (
+    gate_item_view, gate_item_edit, get_mercenary_list_visibility, ITEM_VIEW_FIELD_TIERS, is_item_owner,
+)
 from helpers.data_item_view_helpers import build_item_view
-from helpers.mercenary_military_helpers import build_mercenary_military
+from helpers.mercenary_military_helpers import build_mercenary_military, mercenary_unit_strength
 from calculations.field_calculations import calculate_all_fields
 from pymongo import ASCENDING
 from bson import ObjectId
@@ -259,6 +261,8 @@ def data_list(data_type):
 
     if data_type == "artifacts":
         query_dict["archived"] = 1
+    elif data_type == "mercenaries":
+        query_dict = None  # unit strength depends on most of a company's fields
 
     sort_by = schema.get("sort", "name")
 
@@ -270,6 +274,10 @@ def data_list(data_type):
         items = list(db.find({}, query_dict).sort(sort_by, ASCENDING))
 
     visibility_bypassed = None  # None = no visibility gating for this data type
+    extra_columns = []
+
+    if data_type == "mercenaries":
+        extra_columns, visibility_bypassed = _add_mercenary_list_columns(items, schema)
 
     if data_type == "artifacts":
         visibility_bypassed = _apply_artifact_list_visibility(
@@ -327,6 +335,7 @@ def data_list(data_type):
         schema=schema,
         preview_references=preview_overall_lookup_dict,
         visibility_bypassed=visibility_bypassed,
+        extra_columns=extra_columns,
     )
 
 
@@ -368,6 +377,37 @@ def bulk_unarchive_artifacts():
             )
             flash(f"Unarchived {len(object_ids)} artifact(s).")
     return redirect("/artifacts")
+
+
+def _add_mercenary_list_columns(companies, schema):
+    """Set each company's budget and unit strength cells, leaving out the ones
+    its own page would hide from this viewer.
+    Returns (extra_columns for render_data_table, visibility_bypassed)."""
+    tiers, visibility_bypassed = get_mercenary_list_visibility(
+        companies, user=g.user, is_non_player_admin=getattr(g, "is_non_player_admin", False),
+    )
+    field_tiers = ITEM_VIEW_FIELD_TIERS["mercenaries"]
+    link_cache = {}
+    columns = []
+    for kind in ("land", "naval"):
+        columns += [
+            {"label": f"Used/Total {kind.title()} Budget", "key": f"_{kind}_budget_cell",
+             "tier": field_tiers[f"{kind}_budget"]},
+            {"label": f"Total {kind.title()} Strength", "key": f"_{kind}_strength_cell",
+             "tier": field_tiers[f"{kind}_units"]},
+        ]
+
+    for company in companies:
+        tier = tiers[company["_id"]]
+        strength = None
+        for kind in ("land", "naval"):
+            if tier >= field_tiers[f"{kind}_budget"]:
+                company[f"_{kind}_budget_cell"] = (
+                    f"{company.get(f'{kind}_budget_spent') or 0} / {company.get(f'{kind}_budget') or 0}")
+            if tier >= field_tiers[f"{kind}_units"]:
+                strength = strength or mercenary_unit_strength(company, schema, link_cache)
+                company[f"_{kind}_strength_cell"] = strength[kind]
+    return columns, visibility_bypassed
 
 
 def _apply_artifact_list_visibility(items, preview_references):

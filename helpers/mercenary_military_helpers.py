@@ -14,6 +14,7 @@ from bson import ObjectId
 from calculations.field_calculations import (
     _apply_unit_stat_modifiers,
     _collect_external_labeled,
+    calculate_unit_strength,
     collect_external_requirements,
     load_db_units,
     sum_external_modifier_totals,
@@ -31,8 +32,9 @@ _COMPANY_UNIT_KEYS = {
 _LAW_FIELDS = ("size", "renown", "land_doctrine", "naval_doctrine")
 
 
-def _company_modifier_sources(mercenary, schema):
-    """[{"label", "modifiers"}] of everything that modifies the company."""
+def _company_modifier_sources(mercenary, schema, link_cache=None):
+    """[{"label", "modifiers"}] of everything that modifies the company.
+    Pass one `link_cache` dict for several companies to share lookups."""
     properties = schema.get("properties", {})
     sources = []
 
@@ -56,7 +58,7 @@ def _company_modifier_sources(mercenary, schema):
     # Leaders and global modifiers, by name. Their artifacts are nested one
     # level too deep for the labeled version, so whatever the plain totals
     # have beyond it is listed as one entry.
-    link_cache = {}
+    link_cache = {} if link_cache is None else link_cache
     labeled = _collect_external_labeled(mercenary, schema, "mercenary", _link_cache=link_cache)
     sources.extend(labeled)
     rest = dict(sum_external_modifier_totals(
@@ -73,9 +75,13 @@ def _company_modifier_sources(mercenary, schema):
     return sources
 
 
-def _unit_details(unit_type, sources):
+def _unit_details(unit_type, sources, only=None):
+    """Every unit of a type, or just those named in `only`, with the company's
+    bonuses applied."""
     result = {}
     for key, details in load_db_units(unit_type).items():
+        if only is not None and key not in only:
+            continue
         details = deepcopy(details)
         details["effective_stats"], details["stat_breakdown"] = _apply_unit_stat_modifiers(
             details["base_stats"], details["unit_type"], details["is_support"], details["is_magical"],
@@ -84,6 +90,30 @@ def _unit_details(unit_type, sources):
         )
         result[key] = details
     return result
+
+
+def mercenary_unit_strength(mercenary, schema, link_cache=None):
+    """{"land", "naval"} total strength of a company's units, from the same
+    stats as its Military tab. Support units count as land: they are hired as
+    land units, from the land budget."""
+    hired = {kind: Counter(unit for unit in mercenary.get(f"{kind}_units") or [] if unit)
+             for kind in ("land", "naval")}
+    if not any(hired.values()):
+        return {"land": 0, "naval": 0}
+
+    sources = _company_modifier_sources(mercenary, schema, link_cache)
+    totals = {}
+    for kind, unit_types in (("land", ("support", "land")), ("naval", ("naval",))):
+        details = {}
+        for unit_type in unit_types:
+            details.update(_unit_details(unit_type, sources, only=hired[kind]))
+        totals[kind] = sum(
+            count * calculate_unit_strength(
+                details[unit]["effective_stats"], details[unit]["melee"], details[unit]["cavalry"],
+                details[unit]["ranged"], details[unit]["is_support"])
+            for unit, count in hired[kind].items() if unit in details  # else renamed or deleted since
+        )
+    return totals
 
 
 def build_mercenary_military(mercenary, schema):

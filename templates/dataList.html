@@ -40,7 +40,7 @@
 		{% endif %}
 	{% endif %}
 	{% block pre_table %}{% endblock %}
-	{{ render_data_table(items, schema, preview_references, base_url=request.path) }}
+	{{ render_data_table(items, schema, preview_references, base_url=request.path, extra_columns=extra_columns|default([])) }}
 	{% block extra_content %}{% endblock %}
 </div>
 {% endblock %}

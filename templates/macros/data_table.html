@@ -1,4 +1,6 @@
-{% macro render_data_table(items, schema, preview_references={}, base_url='', row_class='') %}
+{# `extra_columns`: [{"label", "key", "tier"}] shown after the schema's preview
+   columns. An item without the key has it hidden from this viewer. #}
+{% macro render_data_table(items, schema, preview_references={}, base_url='', row_class='', extra_columns=[]) %}
 <div class="table-wrapper">
 	<table class="info-table">
 		<thead>
@@ -12,6 +14,9 @@
 				</th>
 				{% for col in schema.preview %}
 					<th>{{ schema.properties[col]["label"] }}</th>
+				{% endfor %}
+				{% for col in extra_columns %}
+					<th>{{ col.label }}</th>
 				{% endfor %}
 			</tr>
 		</thead>
@@ -36,6 +41,13 @@
 							<td>{{ item[col] }}</td>
 						{% else %}
 							<td>None</td>
+						{% endif %}
+					{% endfor %}
+					{% for col in extra_columns %}
+						{% if col.key in item %}
+							<td>{{ item[col.key] }}</td>
+						{% else %}
+							<td><span class="visibility-locked-inline" title="Requires Tier {{ col.tier }} visibility.">Hidden</span></td>
 						{% endif %}
 					{% endfor %}
 				</tr>

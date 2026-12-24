@@ -11,8 +11,7 @@
     ],
     "preview": [
       "region",
-      "size",
-      "patron"
+      "size"
     ],
     "sort": "region",
     "external_calculation_requirements": {
