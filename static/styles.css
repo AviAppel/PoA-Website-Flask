@@ -2883,6 +2883,25 @@ input[type="text"].map-btn:focus {
     margin-bottom: 4px;
 }
 
+/* Colors of a change's before and after values, from the theme so they are
+   readable in light and dark mode. */
+.changes-preview .simple-change,
+.changes-preview .dict-value { color: var(--text); }
+.changes-preview .dict-key,
+.changes-preview .array-index,
+.changes-preview .no-changes,
+.changes-preview .reorder-table th,
+.changes-preview .reorder-row-same td,
+.changes-preview .reorder-pos-num { color: var(--text-dim); }
+.changes-preview .reorder-table th { background-color: var(--surface-hi); }
+.changes-preview .field-added,
+.changes-preview .array-items-added .array-section-header { color: var(--pos); }
+.changes-preview .field-removed,
+.changes-preview .array-items-removed .array-section-header { color: var(--crit); }
+.changes-preview .array-items-modified .array-section-header,
+.changes-preview .reorder-row-moved td { color: var(--warn); }
+.changes-preview .array-items-reordered .array-section-header { color: var(--info); }
+
 .drag-handle {
     cursor: grab;
     user-select: none;

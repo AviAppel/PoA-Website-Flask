@@ -56,6 +56,16 @@ def _log_change_visibility_bypass():
         user=g.user,
     )
 
+NOTHING_TICKED = "Nothing was ticked. Tick at least one part of the change first."
+
+
+def _nothing_ticked():
+    """True when the form had checkboxes but none were ticked. No `units` on
+    its own means the whole change, which is right only for a change that has
+    no checkboxes (an Add or Remove, or a map edit)."""
+    return bool(request.form.getlist("units_shown")) and not request.form.getlist("units")
+
+
 def _attach_drift_conflicts(changes):
     """Attach each change's current drift-conflict report (see
     get_change_drift_conflicts) under "_drift_conflicts", for a
@@ -318,7 +328,9 @@ def approve_change_route(item_ref):
         # collision — and already flashes its own specific "error" message in
         # that case. Flashing "has been approved" unconditionally here would
         # show a false success message right alongside the real error.
-        if approve_change(change_id, selected_paths=selected_paths):
+        if _nothing_ticked():
+            flash(NOTHING_TICKED, "error")
+        elif approve_change(change_id, selected_paths=selected_paths):
             flash(f"Change #{item_ref} has been approved.", "success")
     except Exception as e:
         flash(f"Error approving change: {e}", "error")
@@ -331,7 +343,9 @@ def force_approve_change_route(item_ref):
     selected_paths = request.form.getlist("units") or None
     try:
         change_id = ObjectId(item_ref)
-        if force_approve_change(change_id, selected_paths=selected_paths):
+        if _nothing_ticked():
+            flash(NOTHING_TICKED, "error")
+        elif force_approve_change(change_id, selected_paths=selected_paths):
             flash(f"Change #{item_ref} has been force-approved.", "success")
     except Exception as e:
         flash(f"Error force-approving change: {e}", "error")
@@ -345,7 +359,9 @@ def deny_change_route(item_ref):
     selected_paths = request.form.getlist("units") or None
     try:
         change_id = ObjectId(item_ref)
-        if deny_change(change_id, selected_paths=selected_paths):
+        if _nothing_ticked():
+            flash(NOTHING_TICKED, "error")
+        elif deny_change(change_id, selected_paths=selected_paths):
             flash(f"Change #{item_ref} has been denied.", "success")
         else:
             flash(f"Could not deny change #{item_ref}.", "error")
@@ -812,7 +828,9 @@ def revert_change_route(item_ref):
     selected_paths = request.form.getlist("units") or None
     try:
         change_id = ObjectId(item_ref)
-        if revert_change(change_id, selected_paths=selected_paths):
+        if _nothing_ticked():
+            flash(NOTHING_TICKED, "error")
+        elif revert_change(change_id, selected_paths=selected_paths):
             flash(f"Change #{item_ref} has been reverted.", "success")
     except Exception as e:
         flash(f"Error reverting change: {e}", "error")

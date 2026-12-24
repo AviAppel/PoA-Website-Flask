@@ -460,6 +460,9 @@
    (nested dict sub-keys) so the two stay visually identical. #}
 {% macro _unit_checkbox(path, selectable, form_id, field_conflicts) %}
     {% if selectable %}
+        {# Unticked boxes aren't submitted, so this tells the server the box
+           was there — see _nothing_ticked in routes/change_routes.py. #}
+        <input type="hidden" name="units_shown" value="{{ path }}" {% if form_id %}form="{{ form_id }}"{% endif %}>
         <label class="unit-checkbox">
             <input type="checkbox" name="units" value="{{ path }}" {% if form_id %}form="{{ form_id }}"{% endif %} {% if not field_conflicts %}checked{% endif %}>
         </label>
