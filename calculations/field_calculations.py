@@ -3964,6 +3964,52 @@ def apply_recruitment_discount(cost, discount):
     return cost
 
 
+# The Bastion district: its owner picks up to three unit names, and those units
+# get +1 to each of these stats, plus a recruitment discount while the
+# district's synergy is active.
+BASTION_KEY = "bastion"
+BASTION_UNIT_FIELDS = ("unit_slot_1", "unit_slot_2", "unit_slot_3")
+BASTION_UNIT_STATS = ("damage", "retaliation_damage", "hp", "morale", "speed")
+BASTION_RECRUITMENT_DISCOUNT = 0.25
+
+
+def bastion_unit_names(district):
+    """The unit names picked in a Bastion's slots, each listed once."""
+    if not isinstance(district, dict) or district.get("def_key") != BASTION_KEY:
+        return []
+    return list(dict.fromkeys(district[f] for f in BASTION_UNIT_FIELDS if district.get(f)))
+
+
+def _collect_bastion_bonuses(target, law_totals):
+    """{unit name: {"stats": [tagged source], "discounts": [discount source]}}
+    for the units picked in the nation's active Bastions. Names are
+    load_db_units() keys, so a name used in several eras includes the era."""
+    bonuses = {}
+    for district in target.get("districts") or []:
+        names = bastion_unit_names(district)
+        if not names or get_district_inactive_reason(target, district):
+            continue
+        dd = _resolve_def(district)
+        if not dd:
+            continue
+
+        # Same rules as DistrictAdapter.collect: the tile's node decides, or
+        # anywhere in territory for nomads.
+        territory_nodes = nomad_territory_node_types(target, law_totals)
+        node_map = (target.get("_calc_cache") or {}).get("district_node_map") or {}
+        node = node_map.get(district.get("_id", "")) or district.get("node", "")
+        nodes = territory_nodes if territory_nodes is not None else ({node} if node else set())
+        synergy_active = any(territory_synergy_applies(s.get("requirement", ""), nodes) for s in dd.get("synergies") or [])
+
+        label = f"{dd.get('display_name', 'Bastion')} (Chosen Unit)"
+        for name in names:
+            entry = bonuses.setdefault(name, {"stats": [], "discounts": []})
+            entry["stats"].append({"label": label, "modifiers": {f"unit_{stat}": 1 for stat in BASTION_UNIT_STATS}})
+            if synergy_active:
+                entry["discounts"].append({"label": f"{label} Synergy", "value": BASTION_RECRUITMENT_DISCOUNT})
+    return bonuses
+
+
 def calculate_unit_details(target, unit_type, modifier_totals, district_totals, tech_totals, city_totals, law_totals, external_modifiers_total, schema=None, district_details=None, tagged_sources=None):
     unit_details = load_db_units(unit_type)
 
@@ -3999,6 +4045,7 @@ def calculate_unit_details(target, unit_type, modifier_totals, district_totals, 
 
     recruitment_discount, recruitment_discount_sources = calculate_unit_recruitment_discount(
         target, unit_type, modifier_sources, tagged_sources)
+    bastion_bonuses = _collect_bastion_bonuses(target, law_totals)
 
     new_unit_details = {}
     for unit, details in unit_details.items():
@@ -4036,13 +4083,25 @@ def calculate_unit_details(target, unit_type, modifier_totals, district_totals, 
                     new_details["upkeep"][resource] = new_upkeep
 
             _base_money_cost = (new_details.get("recruitment_cost") or {}).get("money")
+            # load_db_units(unit_type) only adds the era when the name repeats
+            # within that type, but the picks come from the list of all types.
+            _bastion = (bastion_bonuses.get(unit)
+                        or bastion_bonuses.get(f"{new_details.get('era')} {new_details.get('base_name')}")
+                        or {"stats": [], "discounts": []})
             if _base_money_cost is not None:
+                _discount, _discount_sources = recruitment_discount, recruitment_discount_sources
+                if _bastion["discounts"]:
+                    _discount_sources = recruitment_discount_sources + _bastion["discounts"]
+                    _discount = min(sum(s["value"] for s in _discount_sources), MAX_UNIT_RECRUITMENT_DISCOUNT)
+                    # Bastion costs round to the nearest whole number (.5 up)
+                    _final_cost = int(math.floor(_base_money_cost * (1 - _discount) + 0.5 + 1e-9))
+                else:
+                    _final_cost = apply_recruitment_discount(_base_money_cost, _discount)
                 new_details["base_recruitment_cost"] = {"money": _base_money_cost}
-                new_details["recruitment_discount"] = recruitment_discount
-                _final_cost = apply_recruitment_discount(_base_money_cost, recruitment_discount)
+                new_details["recruitment_discount"] = _discount
                 new_details["recruitment_cost"] = {"money": _final_cost}
                 new_details["recruitment_cost_breakdown"] = build_recruitment_cost_breakdown(
-                    _base_money_cost, _final_cost, recruitment_discount, recruitment_discount_sources)
+                    _base_money_cost, _final_cost, _discount, _discount_sources)
 
             new_details["effective_stats"], new_details["stat_breakdown"] = _apply_unit_stat_modifiers(
                 new_details["base_stats"],
@@ -4051,7 +4110,7 @@ def calculate_unit_details(target, unit_type, modifier_totals, district_totals, 
                 new_details.get("is_magical", False),
                 {"melee": new_details.get("melee", False), "ranged": new_details.get("ranged", False), "cavalry": new_details.get("cavalry", False)},
                 new_details.get("base_name", ""),
-                tagged_sources,
+                tagged_sources + _bastion["stats"],
             )
 
             new_unit_details[unit] = new_details

@@ -19,13 +19,32 @@
                         supporting lower-tier district (same category) is gone. Omit when dd is
                         just a reference definition with no specific built instance (e.g. the
                         /districts catalog page) — no inactive check is made without it.
+    pend_district     – the district as a pending change request would leave it (static mode only),
+                        to show changed Bastion unit picks
     territory_nodes   – for a NOMADIC nation only: list of node types anywhere in its territory
                         (routes/nation_routes.py's _nomad_territory_node_types). Nomad districts
                         aren't tied to a tile, so the map-node tag is hidden and a synergy shows as
                         active when its required node is anywhere in territory — the same rule
                         DistrictAdapter.collect applies. Leave none for non-nomads.
 #}
-{% macro district_card(dd, cur_node, cur_upgrades, editable=False, form_district=none, idx=none, pend_node=none, nation=none, district_instance=none, territory_nodes=none) %}
+{# The three unit dropdowns of a Bastion (nation edit page). The fieldset lets
+   the page turn them off, so nothing is submitted, when the slot holds another
+   district. A picked name that no longer exists stays selectable. #}
+{% macro bastion_unit_selects(idx, picks, choices) %}
+<fieldset class="bastion-unit-slots">
+    <legend class="dc-upg-label">Units (+1 damage, retaliation, HP, morale and speed)</legend>
+    {% for field in BASTION_UNIT_FIELDS %}
+    {% set pick = picks[loop.index0] if picks else '' %}
+    <select class="form-control" name="districts-{{ idx }}-{{ field }}" aria-label="Unit {{ loop.index }}">
+        <option value="">— Unit {{ loop.index }}: None —</option>
+        {% if pick and pick not in choices %}<option value="{{ pick }}" selected>{{ pick }} (no longer exists)</option>{% endif %}
+        {% for name in choices %}<option value="{{ name }}"{% if name == pick %} selected{% endif %}>{{ name }}</option>{% endfor %}
+    </select>
+    {% endfor %}
+</fieldset>
+{% endmacro %}
+
+{% macro district_card(dd, cur_node, cur_upgrades, editable=False, form_district=none, idx=none, pend_node=none, nation=none, district_instance=none, territory_nodes=none, pend_district=none) %}
 {% if dd %}
 {% set is_nomad = territory_nodes is not none %}
 {% set inactive_reason = get_district_inactive_reason(nation, district_instance) if (nation and district_instance) else '' %}
@@ -89,6 +108,23 @@
             {% for mod in (syn.get('modifiers', []) if syn.get('modifiers') is iterable and syn.get('modifiers') is not mapping else []) %}
             {{ modifier_row(mod, indent=True, dimmed=not is_active, label_color='#99a') }}
             {% endfor %}
+            {% if dd.get('key') == BASTION_KEY %}
+            <div class="dc-mod-row{% if not is_active %} dc-dim{% endif %}" style="padding-left:0.75rem;"><span class="dc-mod-key" style="color:#99a;">Chosen Units' Recruitment Cost</span><span class="dc-mod-val">-25%</span></div>
+            {% endif %}
+        </div>
+        {% endfor %}
+        {% endif %}
+
+        {% if dd.get('key') == BASTION_KEY and district_instance and not editable %}
+        <div class="dc-rule"></div>
+        <div class="dc-upg-label">Units (+1 damage, retaliation, HP, morale and speed)</div>
+        {% for field in BASTION_UNIT_FIELDS %}
+        {% set cur_unit = district_instance.get(field) or '' %}
+        {% set pend_unit = (pend_district.get(field) or '') if pend_district else cur_unit %}
+        <div class="dc-upg-item">{{ loop.index }}.
+            {% if pend_unit != cur_unit %}<span class="current-value">{{ cur_unit or 'None' }}</span> → <span class="pending-value">{{ pend_unit or 'None' }}</span>
+            {% elif cur_unit %}<span class="dc-upg-name">{{ cur_unit }}</span>
+            {% else %}<span class="muted">None</span>{% endif %}
         </div>
         {% endfor %}
         {% endif %}

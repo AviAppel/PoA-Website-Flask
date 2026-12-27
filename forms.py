@@ -556,6 +556,11 @@ class DistrictDict(Form):
     # from a stale/unrelated edit (matches this snapshot) without guessing
     # from the live DB value alone. Never persisted — stripped before save.
     upgrades_snapshot = HiddenField('upgrades_snapshot', default='[]')
+    # Unit names picked for a Bastion (see BASTION_UNIT_FIELDS). The page draws
+    # the dropdowns itself, and only for Bastions.
+    unit_slot_1 = StringField("Unit 1", default="")
+    unit_slot_2 = StringField("Unit 2", default="")
+    unit_slot_3 = StringField("Unit 3", default="")
 
     class Meta:
         csrf = False

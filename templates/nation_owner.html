@@ -1,7 +1,7 @@
 {% extends "layout.html" %}
 {% from "macros/tech_tree.html" import render_tech_tree %}
 {% from "_modifier_macros.html" import modifier_row, modifier_table, modifier_shared_js with context %}
-{% from "_district_macros.html" import district_card with context %}
+{% from "_district_macros.html" import district_card, bastion_unit_selects with context %}
 {% from "_military_macros.html" import active_wars_table, recruit_cost_cell, unit_table, zero_units_button, zero_units_script %}
 
 {% block title %}{{ nation["name"] }}{% endblock %}
@@ -42,6 +42,8 @@
 .dc-node-tag { font-size:0.72rem; color:var(--accent); margin-top:0.15rem; }
 .dc-unlocked-upg { font-size:0.74rem; color:var(--pos); margin-top:0.1rem; }
 .dc-dim { opacity: 0.45; }
+.bastion-unit-slots { border:0; padding:0; margin:0.6rem 0 0; min-width:0; }
+.bastion-unit-slots select { margin-bottom:0.35rem; }
 .dc--inactive { opacity: 0.6; border-color: var(--crit); }
 .dc--inactive header { border-bottom-color: var(--crit); background: color-mix(in oklch, var(--crit) 20%, var(--surface-hi)); }
 .dc--inactive .dc-mods, .dc--inactive .dc-syn-label, .dc--inactive .dc-syn-item, .dc--inactive .dc-upg-label, .dc--inactive .dc-upg-item { opacity: 0.5; }
@@ -1419,9 +1421,16 @@
 							{{ district_card(dd_edit, cur_node_edit, cur_upgrades_edit, editable=True, idx=idx, nation=nation, district_instance={"def_key": cur_def_key_edit}, territory_nodes=nomad_territory_nodes) }}
 							{% endif %}
 						</div>
+						<div id="district_unit_slots_{{ idx }}">
+							{% if cur_def_key_edit == BASTION_KEY %}
+							{{ bastion_unit_selects(idx, [district_field.form.unit_slot_1.data, district_field.form.unit_slot_2.data, district_field.form.unit_slot_3.data], bastion_unit_choices) }}
+							{% endif %}
+						</div>
 					</div>
 					{% endfor %}
 				</div>
+				{# Copied into a slot when Bastion is picked in it #}
+				<template id="bastion_unit_slots_template">{{ bastion_unit_selects("__IDX__", [], bastion_unit_choices) }}</template>
 				<br>
 				{% if nation.get("empire", False) %}
 					<h3>Imperial District</h3>
@@ -1472,7 +1481,7 @@
 							   as "node → unset" even when the pending change doesn't mention districts at all. #}
 							{% set pend_node = tile_node_map.get("district", {}).get(pd.get("_id", ""), pd.get("node", "")) if pd is not none else cur_node %}
 							{% set node_changed = pd is not none and pend_node != cur_node %}
-							{{ district_card(dd, cur_node, cur_upgrades, pend_node=pend_node if node_changed else none, nation=nation, district_instance=cur, territory_nodes=nomad_territory_nodes) }}
+							{{ district_card(dd, cur_node, cur_upgrades, pend_node=pend_node if node_changed else none, nation=nation, district_instance=cur, territory_nodes=nomad_territory_nodes, pend_district=pd if pd is not none and pd.get("def_key") == cur_def_key else none) }}
 
 						{% elif cur_type %}
 							{# ── Legacy district (inactive) ── #}
@@ -2108,6 +2117,20 @@
 
 		<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.0/Sortable.min.js"></script>
 		<script>
+			const BASTION_KEY = {{ BASTION_KEY | tojson }};
+			// Show a Bastion's unit dropdowns. For any other district they're
+			// disabled, which keeps them out of the submitted form.
+			function updateBastionUnitSlots(idx, isBastion) {
+				const box = document.getElementById('district_unit_slots_' + idx);
+				if (!box) return;
+				if (isBastion && !box.querySelector('fieldset')) {
+					box.innerHTML = document.getElementById('bastion_unit_slots_template').innerHTML.replaceAll('__IDX__', idx);
+				}
+				box.hidden = !isBastion;
+				const fields = box.querySelector('fieldset');
+				if (fields) fields.disabled = !isBastion;
+			}
+
 			function initDistrictCombinedSelects() {
 				document.querySelectorAll('.district-combined-select').forEach(function(sel) {
 					var idx = sel.dataset.idx;
@@ -2124,6 +2147,7 @@
 
 					sel.addEventListener('change', function() {
 						var val = this.value;
+						updateBastionUnitSlots(idx, val === 'db:' + BASTION_KEY);
 						var typeEl = document.getElementById('district_type_' + idx);
 						var defkeyEl = document.getElementById('district_defkey_' + idx);
 						var container = document.getElementById('district_card_preview_' + idx);
@@ -2355,6 +2379,8 @@
 						if (syn.node_active && !isNomad) h += `<span class="dc-syn-flag"> (node active)</span>`;
 						for (const m of (Array.isArray(syn.modifiers) ? syn.modifiers : []))
 							h += buildDcModifierRow(m, {indent:true, dimmed:!isActive, labelColor:'#99a'});
+						if (defKey === BASTION_KEY)
+							h += `<div class="dc-mod-row${isActive ? '' : ' dc-dim'}" style="padding-left:0.75rem;"><span class="dc-mod-key" style="color:#99a;">Chosen Units' Recruitment Cost</span><span class="dc-mod-val">-25%</span></div>`;
 						h += `</div>`;
 					}
 				}
