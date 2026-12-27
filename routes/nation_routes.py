@@ -16,7 +16,7 @@ import json
 from time import perf_counter
 from calculations.field_calculations import (
     calculate_all_fields, _resolve_def, check_upgrade_requirements, get_district_inactive_reason,
-    calculate_unit_strength,
+    calculate_unit_strength, load_db_units, BASTION_KEY, BASTION_UNIT_FIELDS,
 )
 from bson import ObjectId
 from helpers.visibility_helpers import get_item_visibility, log_visibility_bypass, strip_form_data_to_tier, nation_field_tier
@@ -76,6 +76,7 @@ app.jinja_env.globals.update(race_trait_is_war_relevant=race_trait_is_war_releva
 # power score (computed from its live, nation-buffed effective_stats) without
 # this needing to be cached onto the nation document itself.
 app.jinja_env.globals.update(calculate_unit_strength=calculate_unit_strength)
+app.jinja_env.globals.update(BASTION_KEY=BASTION_KEY, BASTION_UNIT_FIELDS=BASTION_UNIT_FIELDS)
 
 nation_routes = Blueprint("nation_routes", __name__)
 
@@ -171,6 +172,31 @@ def _restore_live_district_upgrades(form_data, nation):
     if isinstance(imperial_dist, dict):
         live_imperial = nation.get("imperial_district") or {}
         _reconcile_district_upgrades(imperial_dist, live_imperial.get("upgrades", []))
+
+
+def _clean_bastion_units(form_data, nation):
+    """Keep submitted unit picks only on Bastions. Every district shares one
+    form, so the others come back with blank picks: those are left out, or
+    recorded as cleared if the district had some stored (e.g. it was a Bastion
+    until this edit). Like _restore_live_district_upgrades, this must run
+    before item_id is renamed to _id."""
+    stored_by_id = {d.get("_id"): d for d in nation.get("districts") or [] if isinstance(d, dict)}
+    imperial = form_data.get("imperial_district")
+    for dist in (form_data.get("districts") or []) + ([imperial] if isinstance(imperial, dict) else []):
+        stored = stored_by_id.get(dist.get("item_id") or dist.get("_id")) or {}
+        for field in BASTION_UNIT_FIELDS:
+            value = dist.pop(field, None) or ""
+            if dist.get("def_key") != BASTION_KEY:
+                value = ""
+            if value or field in stored:
+                dist[field] = value
+
+
+def _bastion_unit_choices():
+    """Every unit name in alphabetical order, with the era in front when several
+    eras share a name ("Classical Light Infantry"). Ruler units are left out:
+    their stats and costs aren't worked out per nation."""
+    return sorted(load_db_units(), key=str.casefold)
 
 
 def _apply_paid_concessions(form_data, nation):
@@ -1035,6 +1061,7 @@ def _render_nation_edit(item_ref, form=None):
         active_wars=active_wars,
         nation_markets=nation_markets,
         nomad_territory_nodes=_nomad_territory_node_types(nation),
+        bastion_unit_choices=_bastion_unit_choices(),
     )
     _r10 = perf_counter()
 
@@ -1177,6 +1204,7 @@ def nation_edit_request(item_ref):
         _deserialize_district_upgrades(form_data['imperial_district'])
 
     _restore_live_district_upgrades(form_data, nation)
+    _clean_bastion_units(form_data, nation)
     _drop_retired_temperament(form_data, schema)
     _drop_unedited_form_filler(form_data, nation)
 
@@ -1272,6 +1300,7 @@ def nation_edit_approve(item_ref):
         _deserialize_district_upgrades(form_data['imperial_district'])
 
     _restore_live_district_upgrades(form_data, nation)
+    _clean_bastion_units(form_data, nation)
     _drop_retired_temperament(form_data, schema)
     _drop_unedited_form_filler(form_data, nation)
 

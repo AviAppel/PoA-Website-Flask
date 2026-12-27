@@ -2083,6 +2083,21 @@
               "items": {
                 "bsonType": "string"
               }
+            },
+            "unit_slot_1": {
+              "bsonType": "string",
+              "label": "Unit 1",
+              "description": "Unit name picked in slot 1 of a Bastion"
+            },
+            "unit_slot_2": {
+              "bsonType": "string",
+              "label": "Unit 2",
+              "description": "Unit name picked in slot 2 of a Bastion"
+            },
+            "unit_slot_3": {
+              "bsonType": "string",
+              "label": "Unit 3",
+              "description": "Unit name picked in slot 3 of a Bastion"
             }
           }
         }
