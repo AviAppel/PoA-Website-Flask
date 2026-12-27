@@ -435,6 +435,7 @@ def request_change(data_type, item_id, change_type, before_data, after_data, rea
     # box, "" from a "None" dropdown option, False from a checkbox) — and a
     # stored 0 left blank comes back as None. Don't record those as changes.
     if change_type == "Update":
+        _ignore_filled_in_modifier_defaults(data_type, before_data, after_data)
         _ignore_empty_value_round_trips(before_data, after_data)
 
     before_data, after_data = keep_only_differences(before_data, after_data, change_type)
@@ -1975,7 +1976,9 @@ def _ignore_empty_value_round_trips(before_data, after_data, _in_id_list_item=Fa
         for key in list(after_data.keys()):
             before_value = before_data.get(key)
             after_value = after_data[key]
-            if _is_empty_value_round_trip(before_value, after_value):
+            if _in_id_list_item and after_value is None and key not in before_data:
+                del after_data[key]
+            elif _is_empty_value_round_trip(before_value, after_value):
                 if key in before_data:
                     after_data[key] = deepcopy(before_value)
                 elif _in_id_list_item:
@@ -1999,6 +2002,53 @@ def _ignore_empty_value_round_trips(before_data, after_data, _in_id_list_item=Fa
         else:
             for before_item, after_item in zip(before_data, after_data):
                 _ignore_empty_value_round_trips(before_item, after_item)
+
+
+# What the modifier table's boxes show for a detail the stored modifier
+# doesn't have. The calculations assume the same values when it's missing.
+_MODIFIER_DEFAULTS = {"scaling": "flat", "scaling_x": 1, "duration": -1}
+_MODIFIER_CONDITION_DEFAULTS = {"condition_operator": ">=", "condition_scaling_x": 1}
+# Only where no scope means the item itself: an artifact's or wonder's
+# modifier without a scope isn't applied at all.
+_SELF_SCOPES = {
+    "nations": "nation_self",
+    "characters": "character_self",
+    "merchants": "merchant_self",
+    "mercenaries": "mercenary_self",
+}
+
+
+def _ignore_filled_in_modifier_defaults(data_type, before_data, after_data):
+    """Take the defaults the edit form filled in back out of after_data's
+    modifiers, so they aren't recorded as changes. Modifiers added by a tick
+    or an old migration store only a few details, e.g. "Isolated Diplomatic
+    Stance", and any edit of the nation submitted the rest. Mutates
+    after_data in place.
+
+    The defaults of a scaling or condition the user did change are kept, so
+    the reviewer sees all of it."""
+    for list_name in ("modifiers", "external_modifiers"):
+        before_items, after_items = before_data.get(list_name), after_data.get(list_name)
+        if not isinstance(before_items, list) or not isinstance(after_items, list):
+            continue
+        before_by_id = {m["_id"]: m for m in before_items if isinstance(m, dict) and m.get("_id")}
+        for after in after_items:
+            before = before_by_id.get(after.get("_id")) if isinstance(after, dict) else None
+            if before is None:
+                continue
+            defaults = dict(_MODIFIER_DEFAULTS)
+            if (after.get("scaling") or "flat") != (before.get("scaling") or "flat"):
+                del defaults["scaling_x"]
+            if (after.get("condition_scaling") or "") == (before.get("condition_scaling") or ""):
+                defaults.update(_MODIFIER_CONDITION_DEFAULTS)
+            if list_name == "modifiers" and data_type in _SELF_SCOPES:
+                defaults["scope"] = _SELF_SCOPES[data_type]
+            for key, default in defaults.items():
+                if after.get(key) == default and _is_unset(before.get(key)):
+                    if key in before:
+                        after[key] = before[key]
+                    else:
+                        del after[key]
 
 
 def keep_only_differences(before_data, after_data, change_type):
