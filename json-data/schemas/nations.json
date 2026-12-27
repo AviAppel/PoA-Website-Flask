@@ -56,7 +56,8 @@
         "negative_trait"
       ],
       "primary_religion": [
-        "external_modifiers"
+        "external_modifiers",
+        "modifiers"
       ],
       "wonders": [
         "external_modifiers",
