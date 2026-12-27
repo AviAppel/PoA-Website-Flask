@@ -2,7 +2,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from bson import json_util
-from app_core import mongo, upload_to_s3, _S3_SMALL_FILE_UPLOAD_TIMEOUT_SECONDS
+from app_core import mongo, upload_to_s3, _S3_SMALL_FILE_UPLOAD_TIMEOUT_SECONDS, send_storage_warning_email
 
 # Number of sessions (ticks) of non-pending changes to retain.
 # Changes approved/denied more than this many sessions ago will be
@@ -123,6 +123,67 @@ def _set_archive_progress(label):
         )
     except Exception:
         pass
+
+
+# Atlas-enforced cap for the current (shared M0) cluster tier -- see the
+# 2026-12-27 incident this is a direct response to: dataSize is the metric
+# Atlas measures a shared-tier cluster's quota against (confirmed against
+# the "over your space quota" error, which fired while dataSize was still
+# under storageSize+indexSize's own accounting). Override via env var if
+# the cluster tier ever changes rather than editing this.
+MONGO_STORAGE_QUOTA_MB = float(os.getenv("MONGO_STORAGE_QUOTA_MB", "512"))
+
+# Warn well before the hard cap: Atlas doesn't just slow down near the
+# limit, it blocks ALL writes (including the deletes this module's own
+# archiving relies on) the moment the cluster goes over, so 90% is meant
+# to leave real runway to react rather than being a last-minute alert.
+MONGO_STORAGE_WARNING_THRESHOLD = float(os.getenv("MONGO_STORAGE_WARNING_THRESHOLD", "0.9"))
+
+
+def check_and_alert_database_storage():
+    """Check current Mongo storage usage against MONGO_STORAGE_QUOTA_MB and
+    email a warning (helpers.archive_helpers -> app_core.send_storage_warning_email)
+    the first time usage crosses MONGO_STORAGE_WARNING_THRESHOLD.
+
+    The warning fires once per crossing: a `storage_warning_sent` flag on
+    global_modifiers is set once it's actually been emailed, and cleared
+    again once usage drops back under the threshold -- so a tick-by-tick
+    usage level sitting right at the line doesn't re-send an email every
+    single tick. If sending the email itself fails, the flag is left
+    unset so the next tick retries rather than silently giving up.
+
+    Called once per tick (see helpers/tick_helpers.py's tick()) -- the
+    same cadence archive_old_changes already runs on, so a tick that's
+    actively trimming the backlog also re-checks whether that was enough.
+    Returns a short string for the tick summary; never raises (a failure
+    here should never be allowed to fail an otherwise-successful tick).
+    """
+    try:
+        stats = mongo.db.command("dbStats")
+        used_mb = stats["dataSize"] / (1024 * 1024)
+        pct = used_mb / MONGO_STORAGE_QUOTA_MB
+        summary = f"Database Storage: {used_mb:.1f} MB / {MONGO_STORAGE_QUOTA_MB:.0f} MB ({pct * 100:.0f}%)."
+
+        gm = mongo.db.global_modifiers.find_one({"name": "global_modifiers"}, {"storage_warning_sent": 1}) or {}
+        already_sent = bool(gm.get("storage_warning_sent"))
+
+        if pct >= MONGO_STORAGE_WARNING_THRESHOLD:
+            if already_sent:
+                summary += " (Already alerted this crossing.)"
+            else:
+                success, message = send_storage_warning_email(used_mb, MONGO_STORAGE_QUOTA_MB, pct)
+                mongo.db.global_modifiers.update_one(
+                    {"name": "global_modifiers"}, {"$set": {"storage_warning_sent": success}}, upsert=True,
+                )
+                summary += " Alert email sent." if success else f" Alert email FAILED to send ({message})."
+        elif already_sent:
+            mongo.db.global_modifiers.update_one(
+                {"name": "global_modifiers"}, {"$unset": {"storage_warning_sent": ""}},
+            )
+
+        return summary
+    except Exception as e:
+        return f"Database storage check failed: {e}"
 
 
 def archive_old_changes(current_session):

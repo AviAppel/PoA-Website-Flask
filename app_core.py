@@ -746,7 +746,52 @@ def send_backup_email(attachment_path, db_name, timestamp):
             server.send_message(msg)
         
         return True, "Email sent successfully"
-    
+
+    except Exception as e:
+        return False, f"Email failed: {str(e)}"
+
+def send_storage_warning_email(used_mb, quota_mb, pct):
+    """Send a plain-text warning that the database is approaching/over its
+    storage quota. Mirrors send_backup_email's SMTP setup (same env vars,
+    same bounded connect timeout, same reasoning for why it's bounded --
+    this fires from inside a tick's synchronous path, see
+    helpers/archive_helpers.py's check_and_alert_database_storage) but
+    with no attachment.
+    """
+    try:
+        email_from = os.getenv("EMAIL_FROM", "")
+        email_to = os.getenv("EMAIL_TO", "")
+        email_password = os.getenv("EMAIL_PASSWORD", "")
+        smtp_server = os.getenv("SMTP_SERVER", "smtp.gmail.com")
+        smtp_port = int(os.getenv("SMTP_PORT", "587"))
+
+        if not email_from or not email_to or not email_password:
+            return False, "Email configuration missing"
+
+        msg = MIMEMultipart()
+        msg['From'] = email_from
+        msg['To'] = email_to
+        msg['Date'] = formatdate(localtime=True)
+        msg['Subject'] = f"Warning: MongoDB storage at {pct * 100:.0f}% ({used_mb:.0f} / {quota_mb} MB)"
+
+        body = (
+            f"The production MongoDB database is using {used_mb:.1f} MB of its "
+            f"{quota_mb} MB quota ({pct * 100:.0f}%).\n\n"
+            f"Writes get blocked outright once the quota is fully reached. The "
+            f"changes collection is normally kept trimmed automatically each tick "
+            f"(helpers/archive_helpers.py's archive_old_changes) -- if usage is "
+            f"still climbing, consider running it manually ahead of schedule, or "
+            f"upgrading the Atlas cluster tier.\n"
+        )
+        msg.attach(MIMEText(body))
+
+        with smtplib.SMTP(smtp_server, smtp_port, timeout=30) as server:
+            server.starttls()
+            server.login(email_from, email_password)
+            server.send_message(msg)
+
+        return True, "Email sent successfully"
+
     except Exception as e:
         return False, f"Email failed: {str(e)}"
 

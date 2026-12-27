@@ -17,7 +17,7 @@ from helpers.trade_route_helpers import run_trade_route_lifecycle, _current_sess
 from calculations.field_calculations import calculate_all_fields, collect_laws, sum_law_totals
 from pymongo import ASCENDING
 from helpers.change_helpers import system_request_change, system_approve_change
-from helpers.archive_helpers import archive_old_changes
+from helpers.archive_helpers import archive_old_changes, check_and_alert_database_storage
 from app_core import mongo, json_data, upload_to_s3, character_stats, with_mongo_retry, _S3_SMALL_FILE_UPLOAD_TIMEOUT_SECONDS
 from flask import flash
 from app_core import backup_mongodb, category_data, temperament_enum, base_temperament_odds, cultural_trait_temperament_modifiers
@@ -1435,6 +1435,10 @@ def tick(form_data):
     _log_tick_step("Archiving Old Changes")
     archive_message = archive_old_changes(current_session)
     full_tick_summary += f"\n\nArchival: {archive_message}"
+
+    _log_tick_step("Checking Database Storage")
+    storage_message = check_and_alert_database_storage()
+    full_tick_summary += f"\n\n{storage_message}"
 
     if "run_Snapshot Hex Map" in form_data:
         _log_tick_step("Snapshotting Hex Map")
