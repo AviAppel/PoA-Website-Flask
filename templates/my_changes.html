@@ -46,7 +46,8 @@
                                     change.after_requested_data,
                                     target_schemas.get(change.target_collection, {}),
                                     preview_references,
-                                    view_access_level
+                                    view_access_level,
+                                    new_item=(change.change_type == "Add")
                                 ) }}
                             </td>
                             <td class="reason-column wrap-content">

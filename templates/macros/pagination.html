@@ -591,10 +591,17 @@
     "resource_desires", "visibility_modifiers",
 ] %}
 
+{# Fields of a new item that are listed even at 0: a character with age 0
+   starts as a child. #}
+{% set _LISTED_WHEN_ZERO = ["age"] %}
+
 {# Render a full change preview for a document.
    Shows each changed field with its label and a diff of before vs after.
-   compact=true (default for table views) hides verbose computed fields. #}
-{% macro render_changes_preview(before_data, after_data, target_schema, preview_references, view_access_level, compact=true, selectable=false, drift_conflicts=none, form_id=none) %}
+   compact=true (default for table views) hides verbose computed fields.
+   new_item=true (a request to create something) hides the fields left blank.
+   Hiding them never changes what is saved: such a request is always approved
+   or denied whole, whatever is ticked. #}
+{% macro render_changes_preview(before_data, after_data, target_schema, preview_references, view_access_level, compact=true, selectable=false, drift_conflicts=none, form_id=none, new_item=false) %}
     <div class="changes-preview">
         {% if before_data is mapping and after_data is mapping %}
             {% set all_keys = (before_data.keys()|list + after_data.keys()|list)|unique|list %}
@@ -616,7 +623,8 @@
                    — each sub-key already shows its own, independently. #}
                 {% set field_conflicts = conflicts_under(drift_conflicts, key) %}
 
-                {% if before_value != after_value or (key in before_data) != (key in after_data) %}
+                {% set left_blank = new_item and key not in _LISTED_WHEN_ZERO and before_value is none and is_blank_value(after_value) and required_view_level <= view_access_level %}
+                {% if not left_blank and (before_value != after_value or (key in before_data) != (key in after_data)) %}
                     {# In compact mode, skip verbose computed fields #}
                     {% if compact and key in _VERBOSE_FIELDS %}
                         {% set ns.hidden = ns.hidden + 1 %}
@@ -836,7 +844,8 @@
                             compact=true,
                             selectable=(show_actions and g.user.is_admin),
                             drift_conflicts=change.get("_drift_conflicts"),
-                            form_id=("change-form-" ~ change._id) if (show_actions and g.user.is_admin) else none
+                            form_id=("change-form-" ~ change._id) if (show_actions and g.user.is_admin) else none,
+                            new_item=(change.change_type == "Add")
                         ) }}
                     {% endif %}
                 </td>

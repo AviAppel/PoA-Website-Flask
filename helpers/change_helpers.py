@@ -1942,6 +1942,18 @@ def _is_empty_value(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and value == 0
 
 
+def is_blank_value(value):
+    """Whether a new item's field was left blank: an empty value, a drop-down
+    left on "None", or a list or dict of nothing but blanks. Those are saved
+    with the item (a missing "equipped" would count as on) but aren't worth
+    listing."""
+    if isinstance(value, dict):
+        return all(is_blank_value(v) for v in value.values())
+    if isinstance(value, list):
+        return all(is_blank_value(v) for v in value)
+    return value == "None" or _is_empty_value(value)
+
+
 def _is_empty_value_round_trip(before_value, after_value):
     """True when before and after are both "empty" and at least one of them
     is unset (None or ""): what a form round trip produces for a field
