@@ -11,6 +11,7 @@ from helpers.auth_helpers import owner_required
 from app_core import category_data, mongo, json_data, find_dict_in_list, upload_bytes_to_s3, app
 from helpers.auth_helpers import admin_required
 from pymongo import ASCENDING
+from pymongo.errors import PyMongoError
 from forms import form_generator, wtform_to_json
 import json
 from time import perf_counter
@@ -476,6 +477,16 @@ def _fetch_markets_for_nation(nation_id_str):
     return markets
 
 
+def _save_page_cache(nation, update):
+    """Store values worked out while showing a nation page. The page already
+    has them, so it still loads when the database refuses the save, e.g.
+    because it is full."""
+    try:
+        mongo.db.nations.update_one({"_id": nation["_id"]}, update)
+    except PyMongoError as e:
+        current_app.logger.warning("Couldn't save the page cache of nation %s: %s", nation.get("name"), e)
+
+
 @nation_routes.route("/nations/item/<item_ref>")
 def nation_item(item_ref):
     """Display a nation's details"""
@@ -580,8 +591,8 @@ def nation_item(item_ref):
         phase_start = perf_counter()
         from calculations.visibility import collect_visibility_modifiers as _collect_vis_mods
         nation["visibility_modifiers"] = _collect_vis_mods(nation)
-        mongo.db.nations.update_one(
-            {"_id": nation["_id"]},
+        _save_page_cache(
+            nation,
             {
                 "$set": {**calculated_values, "breakdowns": breakdowns, "visibility_modifiers": nation["visibility_modifiers"]},
                 "$unset": {"_calc_cache": ""}
@@ -597,10 +608,7 @@ def nation_item(item_ref):
     from calculations.visibility import get_viewer_nations, compute_visibility, collect_visibility_modifiers
     if has_cached_breakdowns or "visibility_modifiers" not in nation:
         nation["visibility_modifiers"] = collect_visibility_modifiers(nation)
-        mongo.db.nations.update_one(
-            {"_id": nation["_id"]},
-            {"$set": {"visibility_modifiers": nation["visibility_modifiers"]}}
-        )
+        _save_page_cache(nation, {"$set": {"visibility_modifiers": nation["visibility_modifiers"]}})
 
     visibility_bypassed = bool(
         (g.user and (g.user.get("is_admin") or getattr(g, 'is_rp_mod', False)) and request.args.get("bypass_visibility") == "1")
