@@ -98,7 +98,7 @@
 							{{ tile_count }} tile{{ 's' if tile_count != 1 else '' }} changed
 						</div>
 					{% else %}
-						{{ render_changes_preview(before_data, after_data, target_schema, linked_objects, view_access_level, compact=false, selectable=(item["status"] in ("Pending", "Approved") and g.user.is_admin), drift_conflicts=drift_conflicts) }}
+						{{ render_changes_preview(before_data, after_data, target_schema, linked_objects, view_access_level, compact=false, selectable=(item["status"] in ("Pending", "Approved") and g.user.is_admin), drift_conflicts=drift_conflicts, new_item=(item["change_type"] == "Add")) }}
 					{% endif %}
 				</td>
 			</tr>

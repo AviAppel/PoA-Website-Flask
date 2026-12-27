@@ -4,7 +4,7 @@ from helpers.data_helpers import get_data_on_category, get_data_on_item
 from helpers.render_helpers import get_linked_objects
 from helpers.change_helpers import (
     approve_change, deny_change, force_approve_change, rescind_change, revert_change,
-    get_change_drift_conflicts,
+    get_change_drift_conflicts, is_blank_value,
 )
 from helpers.ai_review_helpers import review_change
 from app_core import category_data, mongo, app
@@ -34,7 +34,7 @@ def _conflicts_under(drift_conflicts, key):
     ]
 
 
-app.jinja_env.globals.update(conflicts_under=_conflicts_under)
+app.jinja_env.globals.update(conflicts_under=_conflicts_under, is_blank_value=is_blank_value)
 
 
 # ---------------------------------------------------------------------------
