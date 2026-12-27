@@ -91,6 +91,13 @@
         "label": "Influence",
         "description": "The amount of influence the faction has"
       },
+      "1_progress_slots": {
+        "bsonType": "number",
+        "label": "1 Progress Slots",
+        "description": "The number of 1 progress slots the faction has available",
+        "calculated": true,
+        "base_value": 3
+      },
       "progress_quests": {
         "bsonType": "array",
         "label": "Progress Quests",

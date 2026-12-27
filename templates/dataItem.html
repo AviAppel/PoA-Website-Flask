@@ -290,15 +290,15 @@
 	const SCOPE_DEFINITIONS = {{ scope_definitions | tojson | safe }};
 	const ENTITY_SOURCE_TYPE = {{ entity_source_type | default("") | tojson | safe }};
 	// This item's own last-calculated 0-4_progress_slots (falls back to the
-	// schema's base_value for a brand-new, not-yet-saved item) — mirrors
+	// schema's base_value for an item that is new or not recalculated yet) — mirrors
 	// forms.py's BaseSchemaForm.get_available_slots, which is what actually
 	// renders the slot dropdown on page load. Without this, "Add Quest"
 	// could only ever offer "No Slot" plus the spell-slot options, since it
 	// has no other way to know how many progress slots this item has.
 	const ENTITY_PROGRESS_SLOT_COUNTS = [
 		{%- for n in range(5) -%}
-		{{ (item.get(n ~ "_progress_slots", 0) if item
-		    else schema.get("properties", {}).get(n ~ "_progress_slots", {}).get("base_value", 0))
+		{%- set _base = schema.get("properties", {}).get(n ~ "_progress_slots", {}).get("base_value", 0) -%}
+		{{ (item.get(n ~ "_progress_slots", _base) if item else _base)
 		   | tojson | safe }}{{ "," if not loop.last }}
 		{%- endfor -%}
 	];
