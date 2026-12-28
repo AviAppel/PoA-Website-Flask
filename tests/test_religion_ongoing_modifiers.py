@@ -69,3 +69,27 @@ class TestReligionOngoingModifiersReachPrimaryNation:
         db, nation_doc = self._setup({})
         totals = _totals(_collect(db, nation_doc, NATIONS_SCHEMA, "nation"))
         assert totals == {}
+
+
+class TestReligionNationsScope:
+    """The new "religion_nations" scope_definitions.json entry (target_type
+    "nation") is honored the same way region_nations/nation_vassals already
+    are: an explicitly-scoped modifier reaches a nation target and is
+    filtered out for any other target_data_type."""
+
+    def _setup(self, modifier_extra):
+        client = mongomock.MongoClient()
+        db = client["test"]
+        religion_id = ObjectId()
+        db["religions"].insert_one({
+            "_id": religion_id, "name": "Sun Worship",
+            "modifiers": [{"key": "karma", "value": 4, "scope": "religion_nations", **modifier_extra}],
+        })
+        nation_id = ObjectId()
+        db["nations"].insert_one({"_id": nation_id, "name": "TestNation", "primary_religion": str(religion_id)})
+        return db, db["nations"].find_one({"_id": nation_id})
+
+    def test_explicitly_scoped_modifier_reaches_nation(self):
+        db, nation_doc = self._setup({})
+        totals = _totals(_collect(db, nation_doc, NATIONS_SCHEMA, "nation"))
+        assert totals.get("karma") == 4

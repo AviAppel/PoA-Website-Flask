@@ -33,6 +33,18 @@
         "has_x": true,
         "default_x": 1
     },
+    "per_x_domestic_primary_culture_pops": {
+        "name": "Per X Domestic Primary Culture Pops",
+        "description": "Multiplied by the number of the nation's own pops that share its primary culture divided by X, floored.",
+        "has_x": true,
+        "default_x": 1
+    },
+    "per_x_domestic_primary_religion_pops": {
+        "name": "Per X Domestic Primary Religion Pops",
+        "description": "Multiplied by the number of the nation's own pops that share its primary religion divided by X, floored.",
+        "has_x": true,
+        "default_x": 1
+    },
     "per_x_pops": {
         "name": "Per X Pops In Nation",
         "description": "Multiplied by the total number of pops in the nation divided by X, floored.",

@@ -149,6 +149,20 @@
         "target_type": "nation",
         "resolution": {"type": "reverse_link", "collection": "nations", "link_field": "region"}
     },
+    "religion_nations": {
+        "name": "Nations with this Religion",
+        "description": "Nations that have this religion set as their primary religion",
+        "source_type": "religion",
+        "target_type": "nation",
+        "resolution": {"type": "reverse_link", "collection": "nations", "link_field": "primary_religion"}
+    },
+    "culture_nations": {
+        "name": "Nations with this Culture",
+        "description": "Nations that have this culture set as their primary culture",
+        "source_type": "culture",
+        "target_type": "nation",
+        "resolution": {"type": "reverse_link", "collection": "nations", "link_field": "primary_culture"}
+    },
     "region_characters": {
         "name": "Characters in Region",
         "description": "Characters whose nation is in this region",

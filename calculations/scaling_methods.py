@@ -58,6 +58,18 @@ def per_x_primary_religion_pops_world(target, scaling_x=1, scaling_extra="", con
     return int(cache.get("primary_religion_pop_count", 0) / divisor)
 
 
+def per_x_domestic_primary_culture_pops(target, scaling_x=1, scaling_extra="", context=None):
+    cache = target.get("_calc_cache", {}) or {}
+    divisor = float(scaling_x) if scaling_x else 1
+    return int(cache.get("domestic_primary_culture_pop_count", 0) / divisor)
+
+
+def per_x_domestic_primary_religion_pops(target, scaling_x=1, scaling_extra="", context=None):
+    cache = target.get("_calc_cache", {}) or {}
+    divisor = float(scaling_x) if scaling_x else 1
+    return int(cache.get("domestic_primary_religion_pop_count", 0) / divisor)
+
+
 def per_x_pops(target, scaling_x=1, scaling_extra="", context=None):
     pops = target.get("pop_count", 0) or 0
     divisor = float(scaling_x) if scaling_x else 1
@@ -584,6 +596,8 @@ SCALING_METHODS = {
     "per_x_bloodthirsty_pops": per_x_bloodthirsty_pops,
     "per_x_primary_culture_pops_world": per_x_primary_culture_pops_world,
     "per_x_primary_religion_pops_world": per_x_primary_religion_pops_world,
+    "per_x_domestic_primary_culture_pops": per_x_domestic_primary_culture_pops,
+    "per_x_domestic_primary_religion_pops": per_x_domestic_primary_religion_pops,
     "per_x_pops": per_x_pops,
     "per_x_units": per_x_units,
     "per_x_naval_units": per_x_naval_units,

@@ -105,6 +105,12 @@ def _build_nation_calc_cache(target):
         except Exception:
             pass
 
+    # Domestic counterparts to primary_culture_pop_count/primary_religion_pop_count
+    # above (which count worldwide) -- just this nation's own pops (already
+    # fetched into `pops`) matching its own primary culture/religion.
+    domestic_primary_culture_pop_count = sum(1 for pop in pops if primary_culture and pop.get("culture", "") == primary_culture)
+    domestic_primary_religion_pop_count = sum(1 for pop in pops if primary_religion and pop.get("religion", "") == primary_religion)
+
     # A minority pop is one of THIS nation's own pops whose culture OR
     # religion differs from the nation's primary — counted once per pop
     # (not once per culture AND once per religion), unlike
@@ -271,6 +277,8 @@ def _build_nation_calc_cache(target):
         "bloodthirsty_pop_count": bloodthirsty_pop_count,
         "primary_culture_pop_count": primary_culture_pop_count,
         "primary_religion_pop_count": primary_religion_pop_count,
+        "domestic_primary_culture_pop_count": domestic_primary_culture_pop_count,
+        "domestic_primary_religion_pop_count": domestic_primary_religion_pop_count,
         "foreign_culture_pop_count": foreign_culture_pop_count,
         "foreign_religion_pop_count": foreign_religion_pop_count,
         "minority_pop_count": minority_pop_count,
