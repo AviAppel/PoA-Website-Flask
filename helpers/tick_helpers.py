@@ -1689,8 +1689,71 @@ def _run_tick_guarded(target, form_data, label):
         _enable_revert_warning_after_tick()
 
 
+def _launch_tick_dyno(kind, form_data):
+    """Queue a tick request in Mongo, then ask Heroku's Platform API to run
+    scripts/run_production_tick.py on its own one-off dyno -- isolated from
+    the web dyno's memory, instead of a background Thread inside the same
+    gunicorn worker that's also serving live traffic. See the 2026-12-28
+    incident: that thread's memory, piled on top of 3 workers' worth of
+    concurrent request traffic, got the whole web dyno OOM-killed mid-tick
+    (stuck on "Recalculating Nations" with no heartbeat for 45+ minutes).
+
+    Returns (True, message) once the dyno has actually been requested, or
+    (False, message) if HEROKU_API_KEY/HEROKU_APP_NAME aren't configured
+    (local dev, tests) or the Heroku API call itself failed -- callers fall
+    back to the old in-process Thread in either case, rather than silently
+    dropping the tick request.
+
+    kind: "tick" or "era_tick" -- stored alongside form_data so
+    scripts/run_production_tick.py knows which function to call."""
+    api_key = os.getenv("HEROKU_API_KEY")
+    app_name = os.getenv("HEROKU_APP_NAME")
+    if not api_key or not app_name:
+        return False, "HEROKU_API_KEY/HEROKU_APP_NAME not configured"
+
+    try:
+        mongo.db.tick_status.update_one(
+            {"_id": "pending_request"},
+            {"$set": {"kind": kind, "form_data": form_data}},
+            upsert=True,
+        )
+    except Exception as e:
+        return False, f"Failed to queue tick request: {e}"
+
+    try:
+        import requests
+        dyno_size = os.getenv("TICK_DYNO_SIZE", "standard-2x")
+        resp = requests.post(
+            f"https://api.heroku.com/apps/{app_name}/dynos",
+            headers={
+                "Accept": "application/vnd.heroku+json; version=3",
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "command": "python scripts/run_production_tick.py",
+                "attach": False,
+                "size": dyno_size,
+            },
+            timeout=15,
+        )
+        if resp.status_code >= 300:
+            return False, f"Heroku API error {resp.status_code}: {resp.text[:300]}"
+        dyno_name = resp.json().get("name", "?")
+        return True, f"Tick dyno {dyno_name} launched. Check Tick Summaries for results."
+    except Exception as e:
+        return False, f"Failed to launch tick dyno: {e}"
+
+
 def run_tick_async(form_data):
-    """Queue the tick process to run in the background"""
+    """Run the tick on its own one-off dyno if Heroku API credentials are
+    configured (see _launch_tick_dyno), else fall back to the old
+    in-process background thread (local dev, tests, or a Heroku API
+    failure)."""
+    launched, message = _launch_tick_dyno("tick", form_data)
+    if launched:
+        return message
+
     from threading import Thread
     thread = Thread(target=_run_tick_guarded, args=(tick, form_data, "Tick"))
     thread.daemon = True
@@ -5538,6 +5601,11 @@ def era_tick(form_data):
 
 
 def run_era_tick_async(form_data):
+    """Same dyno-isolation / fallback behavior as run_tick_async."""
+    launched, message = _launch_tick_dyno("era_tick", form_data)
+    if launched:
+        return message
+
     from threading import Thread
     thread = Thread(target=_run_tick_guarded, args=(era_tick, form_data, "Era tick"))
     thread.daemon = True
