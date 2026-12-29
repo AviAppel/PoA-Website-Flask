@@ -1,13 +1,15 @@
-"""Posts messages to a Discord channel via the REST API directly (the same
-bot application/token discord_fetch_helpers.py already uses to read
-messages) — currently only for the session tick's player-facing summary,
-posted to the "bot spam" channel section-by-section. See
-helpers/tick_helpers.py's give_tick_summary, the only caller.
+"""Posts messages (and files) to a Discord channel via the REST API
+directly (the same bot application/token discord_fetch_helpers.py already
+uses to read messages). Used for the session tick's player-facing summary,
+posted to the "bot spam" channel section-by-section (see
+helpers/tick_helpers.py's give_tick_summary), and for the auto-posted map
+image (see helpers/map_export_helpers.py's caller in the same place).
 
 Requires the bot to additionally have `Send Messages` in whatever channel
 DISCORD_TICK_SUMMARY_CHANNEL_ID points at — none of that can be set up
 from code.
 """
+import json
 import os
 from time import sleep
 
@@ -73,17 +75,16 @@ def chunk_text_for_discord(text, limit=_DISCORD_MESSAGE_CHAR_LIMIT):
     return chunks
 
 
-def post_discord_message(channel_id, content, bot_token=None, timeout=10):
-    """Post one message to a Discord channel. Always returns a dict, never
-    raises — same "can't post this, don't abort the caller" philosophy as
-    discord_fetch_helpers.fetch_discord_message.
+def _post_to_discord_channel(channel_id, bot_token, timeout, **request_kwargs):
+    """Shared send/retry/error-mapping core for post_discord_message and
+    post_discord_file — same endpoint, same failure handling, differing
+    only in whether the request carries a JSON body or a multipart file.
+    Always returns a dict, never raises — same "can't post this, don't
+    abort the caller" philosophy as discord_fetch_helpers.fetch_discord_message.
 
     Returns {"ok": True} on success, or {"ok": False, "error": "<reason>"}
     — error is one of: missing_channel, missing_token, forbidden, not_found,
-    rate_limited, request_failed, invalid_response.
-
-    Does NOT chunk long content itself — see chunk_text_for_discord for
-    splitting a long section into multiple calls.
+    rate_limited, request_failed.
     """
     if not channel_id:
         return {"ok": False, "error": "missing_channel"}
@@ -97,12 +98,12 @@ def post_discord_message(channel_id, content, bot_token=None, timeout=10):
     attempt = 0
     while True:
         try:
-            response = requests.post(endpoint, headers=headers, json={"content": content}, timeout=timeout)
+            response = requests.post(endpoint, headers=headers, timeout=timeout, **request_kwargs)
         except requests.RequestException:
             return {"ok": False, "error": "request_failed"}
 
         if response.status_code in (200, 201):
-            break
+            return {"ok": True}
         if response.status_code == 429 and attempt < _MAX_RATE_LIMIT_RETRIES:
             wait_seconds = min(_parse_retry_after_seconds(response), _MAX_RATE_LIMIT_WAIT_SECONDS)
             sleep(wait_seconds)
@@ -116,7 +117,27 @@ def post_discord_message(channel_id, content, bot_token=None, timeout=10):
             return {"ok": False, "error": "not_found"}
         return {"ok": False, "error": "request_failed"}
 
-    return {"ok": True}
+
+def post_discord_message(channel_id, content, bot_token=None, timeout=10):
+    """Post one text message to a Discord channel.
+
+    Does NOT chunk long content itself — see chunk_text_for_discord for
+    splitting a long section into multiple calls. See
+    _post_to_discord_channel for the return shape.
+    """
+    return _post_to_discord_channel(channel_id, bot_token, timeout, json={"content": content})
+
+
+def post_discord_file(channel_id, file_bytes, filename, content=None, bot_token=None, timeout=30):
+    """Post one file (e.g. an image) to a Discord channel, optionally with
+    a text `content` alongside it. See _post_to_discord_channel for the
+    return shape. `timeout` defaults higher than post_discord_message's
+    since uploading a multi-MB image takes longer than a text message."""
+    data = {}
+    if content:
+        data["payload_json"] = json.dumps({"content": content})
+    files = {"files[0]": (filename, file_bytes)}
+    return _post_to_discord_channel(channel_id, bot_token, timeout, data=data, files=files)
 
 
 def post_tick_summary_sections(sections, channel_id=None, bot_token=None):

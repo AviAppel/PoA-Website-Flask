@@ -122,6 +122,7 @@
                     <button id="hex-normalize-coords-btn" class="map-tools-item" title="Convert any tiles with float q/r coordinates to integers (fixes tiles that revert after saving)">Fix Tile Coords</button>
                     <button id="hex-download-map-btn" class="map-tools-item" title="Download a high-resolution image of the full map (political, nodes, luxury, buildings — public view, no districts)">Download Map Image</button>
                     <button id="hex-download-terrain-btn" class="map-tools-item" title="Download a high-resolution image of just the terrain layer — no background, no political colors, nodes, or buildings">Download Terrain Image</button>
+                    <button id="hex-post-map-discord-btn" class="map-tools-item" title="Manually (re)post the current map image to Discord — for when the automatic post-tick post failed or was skipped">Post Map to Discord</button>
                     <a href="/admin/grid-calibration" class="map-tools-item" target="_blank">Grid Calibration ↗</a>
                     <button id="hex-debug-cursor-btn" class="map-tools-item" title="Show live cursor vs. computed-tile-center coordinates, to diagnose any positional offset">Debug Cursor</button>
                 </div>
@@ -834,6 +835,24 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
+    const postMapDiscordBtn = document.getElementById('hex-post-map-discord-btn');
+    if (postMapDiscordBtn) {
+        postMapDiscordBtn.addEventListener('click', async () => {
+            if (!confirm('Post the current map image to Discord now?')) return;
+            postMapDiscordBtn.textContent = 'Posting…';
+            postMapDiscordBtn.disabled = true;
+            try {
+                const r = await fetch('/api/hex-map/post-map-to-discord', { method: 'POST' });
+                const d = await r.json();
+                postMapDiscordBtn.textContent = d.message || (r.ok ? 'Posted!' : 'Error');
+            } catch (e) {
+                postMapDiscordBtn.textContent = 'Error';
+            }
+            postMapDiscordBtn.disabled = false;
+            setTimeout(() => { postMapDiscordBtn.textContent = 'Post Map to Discord'; }, 5000);
+        });
+    }
+
     // ---- Debug Cursor overlay ----
     // Shows raw cursor position vs. the computed screen-space center of the
     // hex tile that position resolves to, so a positional offset can be
@@ -1089,7 +1108,51 @@ document.addEventListener('DOMContentLoaded', function () {
     // Initial display
     // ================================================================
     const initialSession = parseInt(sessionSelect.value);
-    showSession(initialSession);
+    const initialSessionReady = showSession(initialSession);
+
+    // ================================================================
+    // Export mode: ?export_map=1 renders the same image "Download Map
+    // Image" produces, but as a visible <img id="map-export-image"> left
+    // in the page instead of a triggered browser download -- there is no
+    // server-side renderer for this canvas composite, so an external
+    // screenshot service (see helpers/map_export_helpers.py) navigates
+    // here, waits for that element, and screenshots it to post the map to
+    // Discord automatically after every tick. Never reached by a normal
+    // visit; only a scheduled/automated request ever passes this param.
+    // ================================================================
+    const _exportParams = new URLSearchParams(location.search);
+    if (_exportParams.get('export_map') === '1') {
+        initialSessionReady.then(async () => {
+            let dataUrl = null;
+            if (hexViewer) {
+                const width = parseInt(_exportParams.get('width'), 10) || 2200;
+                try {
+                    dataUrl = await hexViewer.renderMapImageDataUrl(width);
+                } catch (e) {
+                    dataUrl = null;
+                }
+            }
+            document.documentElement.style.margin = '0';
+            document.body.innerHTML = '';
+            document.body.style.margin = '0';
+            document.body.style.background = '#1a1a2a';
+            if (dataUrl) {
+                const img = document.createElement('img');
+                img.id = 'map-export-image';
+                img.src = dataUrl;
+                document.body.appendChild(img);
+            } else {
+                // Still-recognizable marker element so the caller's "wait
+                // for an element, then check which one showed up" doesn't
+                // hang waiting for a selector that will never appear (e.g.
+                // the game hasn't reached the hex-map era yet).
+                const err = document.createElement('div');
+                err.id = 'map-export-error';
+                err.textContent = 'No map to export.';
+                document.body.appendChild(err);
+            }
+        });
+    }
 
     // Preload adjacent static sessions after a brief delay
     setTimeout(() => {

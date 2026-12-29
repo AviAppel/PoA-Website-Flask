@@ -664,14 +664,44 @@ def _discord_mention_for_character(character, player_db):
     return _discord_mention_for_player_id((character or {}).get("player"), player_db)
 
 
-def _discord_mentions_for_nation(nation, player_db):
-    """Mentions for every real player owning `nation` (nation.players is a
-    list — a nation can have more than one owner) concatenated together,
-    each already carrying its own trailing space. "" if none."""
-    return "".join(
-        _discord_mention_for_player_id(pid, player_db)
-        for pid in (nation or {}).get("players", []) or []
-    )
+def _nation_ruler_player_ids(nation, character_db):
+    """players._id strings of every character ruling `nation` (via
+    ruling_nation_org) who has a real player attached -- the same ruler
+    query _build_nation_calc_cache uses to derive has_player's
+    has_player_ruler half. [] if none or `nation` is falsy."""
+    nation_id = str((nation or {}).get("_id", ""))
+    if not nation_id:
+        return []
+    try:
+        return [
+            r["player"] for r in character_db.find(
+                {"ruling_nation_org": nation_id, "player": {"$exists": True, "$nin": [None, ""]}},
+                {"player": 1},
+            )
+        ]
+    except Exception:
+        return []
+
+
+def _discord_mentions_for_nation(nation, player_db, character_db):
+    """Mentions for every real player associated with `nation` -- both its
+    own "players" list (direct ownership) AND any ruling character's
+    player account. has_player (see field_calculations.py) is true if
+    EITHER source has a real player, so mention resolution has to check
+    both too, or a nation whose only player link is a ruling character
+    (no entry in its own "players" list) gets included in the player
+    summary but never actually pinged. Deduped by player id, each mention
+    already carrying its own trailing space. "" if none."""
+    player_ids = list((nation or {}).get("players", []) or [])
+    player_ids += _nation_ruler_player_ids(nation, character_db)
+    seen = set()
+    mentions = []
+    for pid in player_ids:
+        pid = str(pid)
+        if pid and pid not in seen:
+            seen.add(pid)
+            mentions.append(_discord_mention_for_player_id(pid, player_db))
+    return "".join(mentions)
 
 
 def _character_tick_is_player_relevant(character, nation_db):
@@ -771,7 +801,12 @@ def tick(form_data):
         if run_key in form_data:
             collect_character_data = True
             break
-    
+
+    # A cheap schema/collection-handle lookup (no query), always needed
+    # below for _discord_mentions_for_nation's ruling-character resolution
+    # even when no CHARACTER_TICK_FUNCTIONS were requested this run.
+    _, character_db = get_data_on_category("characters")
+
     if collect_character_data:
         character_schema, character_db = get_data_on_category("characters")
         _, _char_nation_db = get_data_on_category("nations")
@@ -1240,7 +1275,7 @@ def tick(form_data):
                             player_tick_summary += player_result
                             if player_result.strip():
                                 _mention_prefix = "".join(
-                                    _discord_mentions_for_nation(n, mongo.db.players) for n in _mention_nations
+                                    _discord_mentions_for_nation(n, mongo.db.players, character_db) for n in _mention_nations
                                 )
                                 _fn_discord_text += _mention_prefix + player_result
                 finally:
@@ -1897,6 +1932,20 @@ def give_tick_summary(player_tick_summary, full_tick_summary, player_tick_summar
                 print(f"[give_tick_summary] {len(failed)}/{len(post_results)} Discord tick-summary messages failed: {failed}")
         except Exception as e:
             print(f"[give_tick_summary] Discord tick-summary post failed entirely: {e}")
+
+    # Post the current map image to Discord too, independent of the
+    # section-based summary above (so this still fires for era_tick, which
+    # has no sections) -- same "never let a Discord-side failure affect the
+    # tick" rationale, since this also only ever runs after the tick has
+    # fully committed.
+    if os.getenv("DISCORD_MAP_CHANNEL_ID"):
+        try:
+            from helpers.map_export_helpers import post_map_image_to_discord
+            map_post_result = post_map_image_to_discord()
+            if not map_post_result.get("ok"):
+                print(f"[give_tick_summary] Discord map-image post failed: {map_post_result.get('error')}")
+        except Exception as e:
+            print(f"[give_tick_summary] Discord map-image post failed entirely: {e}")
 
     return full_summary_path
 

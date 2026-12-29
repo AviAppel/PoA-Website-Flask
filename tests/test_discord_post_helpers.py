@@ -5,6 +5,7 @@ look like the tick itself failed. chunk_text_for_discord must never produce
 a chunk Discord would reject (break only on line boundaries, never drop
 content from an over-long line).
 """
+import json
 from unittest.mock import patch, MagicMock
 
 import requests
@@ -107,6 +108,44 @@ class TestPostDiscordMessage:
              patch.object(dph.requests, "post", return_value=_fake_response(200)) as mock_post:
             dph.post_discord_message("123", "hi")
         assert mock_post.call_args.kwargs["headers"]["Authorization"] == "Bot env-tok"
+
+
+class TestPostDiscordFile:
+    def test_missing_channel(self):
+        result = dph.post_discord_file(None, b"bytes", "map.jpg", bot_token="tok")
+        assert result == {"ok": False, "error": "missing_channel"}
+
+    def test_missing_token(self):
+        with patch.dict("os.environ", {}, clear=True):
+            result = dph.post_discord_file("123", b"bytes", "map.jpg", bot_token=None)
+        assert result == {"ok": False, "error": "missing_token"}
+
+    def test_successful_post_without_content(self):
+        with patch.object(dph.requests, "post", return_value=_fake_response(200)) as mock_post:
+            result = dph.post_discord_file("123", b"\xff\xd8\xff", "map.jpg", bot_token="tok")
+
+        assert result == {"ok": True}
+        args, kwargs = mock_post.call_args
+        assert "123/messages" in args[0]
+        assert kwargs["headers"]["Authorization"] == "Bot tok"
+        assert kwargs["files"]["files[0]"] == ("map.jpg", b"\xff\xd8\xff")
+        assert kwargs["data"] == {}
+
+    def test_successful_post_with_content_sends_payload_json(self):
+        with patch.object(dph.requests, "post", return_value=_fake_response(200)) as mock_post:
+            dph.post_discord_file("123", b"bytes", "map.jpg", content="This session's map", bot_token="tok")
+        payload = json.loads(mock_post.call_args.kwargs["data"]["payload_json"])
+        assert payload == {"content": "This session's map"}
+
+    def test_forbidden_403(self):
+        with patch.object(dph.requests, "post", return_value=_fake_response(403)):
+            result = dph.post_discord_file("123", b"bytes", "map.jpg", bot_token="tok")
+        assert result == {"ok": False, "error": "forbidden"}
+
+    def test_network_error_never_raises(self):
+        with patch.object(dph.requests, "post", side_effect=requests.ConnectionError("boom")):
+            result = dph.post_discord_file("123", b"bytes", "map.jpg", bot_token="tok")
+        assert result == {"ok": False, "error": "request_failed"}
 
 
 class TestPostTickSummarySections:

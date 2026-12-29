@@ -853,6 +853,23 @@ def normalize_tile_coords():
     return jsonify({"ok": True, "types_fixed": type_fixed, "duplicates_removed": dupes_removed})
 
 
+@hex_map_routes.route("/api/hex-map/post-map-to-discord", methods=["POST"])
+@admin_required
+def post_map_to_discord():
+    """Manually (re)post the current map image to Discord -- for when the
+    automatic post inside tick_helpers.give_tick_summary failed or was
+    skipped (missing/misconfigured screenshotone/Discord env vars, a
+    transient failure, etc.) and an admin wants to retry it without waiting
+    for the next tick. Mirrors post_tick_summary_to_discord's role for the
+    text summary, including surfacing the actual failure reason rather
+    than a bare "it didn't post"."""
+    from helpers.map_export_helpers import post_map_image_to_discord
+    result = post_map_image_to_discord()
+    if result.get("ok"):
+        return jsonify({"ok": True, "message": "Posted to Discord"})
+    return jsonify({"ok": False, "message": f"Failed: {result.get('error')}"}), 502
+
+
 @hex_map_routes.route("/api/hex-map/sync-all-territory", methods=["POST"])
 @admin_required
 def sync_all_territory():

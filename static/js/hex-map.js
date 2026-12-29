@@ -3573,7 +3573,24 @@ class HexMapViewer {
     // Fixed layer set: political + nodes + luxury nodes + buildings, rendered from
     // the public (no-nation player) perspective so districts stay hidden.
     async downloadMapImage(targetWidth = 6000) {
-        if (!this.tiles.size) return false;
+        const dataUrl = await this.renderMapImageDataUrl(targetWidth);
+        if (!dataUrl) return false;
+        const link = document.createElement('a');
+        link.href = dataUrl;
+        link.download = `poa-map-${new Date().toISOString().slice(0, 10)}.jpg`;
+        link.click();
+        return true;
+    }
+
+    // Does the actual rendering for downloadMapImage, returning the
+    // composited image as a data URL instead of triggering a browser
+    // download -- shared with map.html's "?export_map=1" mode, which an
+    // external screenshot service navigates to (then screenshots the
+    // resulting <img id="map-export-image">) to post this same image to
+    // Discord automatically after every tick, since nothing server-side
+    // can otherwise reproduce this client-side canvas composite.
+    async renderMapImageDataUrl(targetWidth = 6000) {
+        if (!this.tiles.size) return null;
 
         // Tight world-space bounds from every tile's actual pixel position.
         // (Corner-combination q/r bounds badly overestimate the extent in axial
@@ -3658,12 +3675,7 @@ class HexMapViewer {
             this.render();
         }
 
-        if (!dataUrl) return false;
-        const link = document.createElement('a');
-        link.href = dataUrl;
-        link.download = `poa-map-${new Date().toISOString().slice(0, 10)}.jpg`;
-        link.click();
-        return true;
+        return dataUrl;
     }
 
     // Render just the terrain fill layer — no satellite/DZI background, no political
