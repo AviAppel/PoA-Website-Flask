@@ -1110,11 +1110,79 @@ def restore_mongodb(backup_path=None, backup_date=None, s3_key=None, s3_bucket=N
     except Exception as e:
         return False, f"Restore failed: {str(e)}"
 
+def _launch_restore_dyno(backup_path=None, backup_date=None, s3_key=None, s3_bucket=None):
+    """Ask Heroku's Platform API to run scripts/run_production_restore.py
+    on its own one-off dyno, isolated from the web dyno -- same isolation
+    helpers/tick_helpers.py's _launch_tick_dyno uses for ticks, after a
+    2026-12-29 incident where restore_mongodb_async's in-process
+    background thread saturated the Mongo connection/CPU budget the web
+    dyno's other gunicorn workers needed, causing an unrelated request's
+    query to hang past gunicorn's --timeout and get killed.
+
+    Restore params are simple enough to pass as plain CLI args (unlike a
+    tick's many checkbox options, which need the Mongo-queue approach
+    _launch_tick_dyno uses) -- shlex.quote'd since backup_path ultimately
+    comes from an admin's form submission.
+
+    Returns (True, message) once the dyno has actually been requested, or
+    (False, message) if HEROKU_API_KEY/HEROKU_APP_NAME aren't configured
+    (local dev, tests) or the Heroku API call itself failed -- callers
+    fall back to the old in-process Thread in either case, rather than
+    silently dropping the restore request."""
+    api_key = os.getenv("HEROKU_API_KEY")
+    app_name = os.getenv("HEROKU_APP_NAME")
+    if not api_key or not app_name:
+        return False, "HEROKU_API_KEY/HEROKU_APP_NAME not configured"
+
+    import shlex
+    arg_parts = []
+    if backup_path:
+        arg_parts += ["--backup-path", shlex.quote(backup_path)]
+    if backup_date:
+        arg_parts += ["--backup-date", shlex.quote(backup_date)]
+    if s3_key:
+        arg_parts += ["--s3-key", shlex.quote(s3_key)]
+    if s3_bucket:
+        arg_parts += ["--s3-bucket", shlex.quote(s3_bucket)]
+    command = "python scripts/run_production_restore.py " + " ".join(arg_parts)
+
+    try:
+        import requests
+        dyno_size = os.getenv("RESTORE_DYNO_SIZE", "basic")
+        resp = requests.post(
+            f"https://api.heroku.com/apps/{app_name}/dynos",
+            headers={
+                "Accept": "application/vnd.heroku+json; version=3",
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={"command": command, "attach": False, "size": dyno_size},
+            timeout=15,
+        )
+        if resp.status_code >= 300:
+            return False, f"Heroku API error {resp.status_code}: {resp.text[:300]}"
+        dyno_name = resp.json().get("name", "?")
+        return True, f"Restore dyno {dyno_name} launched. Check logs for results."
+    except Exception as e:
+        return False, f"Failed to launch restore dyno: {e}"
+
+
 def restore_mongodb_async(backup_path=None, backup_date=None, s3_key=None, s3_bucket=None):
+    """Runs the restore on its own one-off dyno if Heroku API credentials
+    are configured (see _launch_restore_dyno), else falls back to the old
+    in-process background thread (local dev, tests, or a Heroku API
+    failure) -- same isolation/fallback pattern
+    helpers/tick_helpers.py's run_tick_async uses for ticks. After a
+    thread-based restore completes, re-creates indexes so sort queries
+    work without disk-use errors (the isolated-dyno path does this itself
+    in scripts/run_production_restore.py).
     """
-    Starts a MongoDB restore in a background thread so the web request returns immediately.
-    After restore completes, re-creates indexes so sort queries work without disk-use errors.
-    """
+    launched, message = _launch_restore_dyno(
+        backup_path=backup_path, backup_date=backup_date, s3_key=s3_key, s3_bucket=s3_bucket,
+    )
+    if launched:
+        return True, message
+
     try:
         def _run_restore_and_log():
             success, message = restore_mongodb(
