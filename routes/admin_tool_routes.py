@@ -548,6 +548,54 @@ def database_management():
     
     return render_template("admin/database_management.html", backups=backups)
 
+@admin_tool_routes.route("/database_management/download", methods=["GET"])
+@admin_required
+def download_database_backup():
+    """Download one S3-stored database backup zip.
+
+    Redirects to a short-lived presigned S3 URL rather than proxying the
+    file's bytes through this Flask process: these zips are the full
+    database (see app_core.backup_mongodb's own sizing comments on
+    _S3_UPLOAD_TIMEOUT_SECONDS), so reading one into memory here the way
+    download_tick_summary does for small text files would risk the web
+    dyno's memory limit and this request's own timeout. A presigned URL
+    lets the browser pull the file directly from S3 instead.
+    """
+    s3_key = request.args.get('s3_key', '')
+    # Same shape check database_management's listing already applies when
+    # building these keys, repeated here since this route trusts its own
+    # query param rather than an opaque id -- restricts this to exactly the
+    # backup objects the page itself lists, not an arbitrary S3 key.
+    if not (s3_key.startswith('backups/') and s3_key.endswith('.zip') and 'mongodb_backup_' in s3_key):
+        flash("Invalid backup file.", "error")
+        return redirect(url_for('admin_tool_routes.database_management'))
+
+    s3_bucket = os.getenv("S3_BUCKET_NAME")
+    aws_access_key = os.getenv("AWS_ACCESS_KEY_ID")
+    aws_secret_key = os.getenv("AWS_SECRET_ACCESS_KEY")
+    if not (s3_bucket and aws_access_key and aws_secret_key):
+        flash("S3 is not configured.", "error")
+        return redirect(url_for('admin_tool_routes.database_management'))
+
+    try:
+        import boto3
+        s3_client = boto3.client(
+            's3',
+            aws_access_key_id=aws_access_key,
+            aws_secret_access_key=aws_secret_key,
+        )
+        url = s3_client.generate_presigned_url(
+            'get_object',
+            Params={'Bucket': s3_bucket, 'Key': s3_key},
+            ExpiresIn=60,
+        )
+    except Exception as e:
+        flash(f"Error generating backup download link: {str(e)}", "error")
+        return redirect(url_for('admin_tool_routes.database_management'))
+
+    return redirect(url)
+
+
 @admin_tool_routes.route("/backup_database", methods=["POST"])
 @admin_required
 def backup_database_route():
