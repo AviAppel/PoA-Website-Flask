@@ -34,7 +34,29 @@ def _conflicts_under(drift_conflicts, key):
     ]
 
 
-app.jinja_env.globals.update(conflicts_under=_conflicts_under, is_blank_value=is_blank_value)
+def _district_label(item):
+    """The name to show for a district in a list of changes, "Empty slot" for
+    a district slot with nothing picked, or None if the item isn't a district
+    (the lists of changes show every kind of item the same way)."""
+    # Imported here so the change pages don't load the calculations module
+    # before the app has finished setting up.
+    from calculations.field_calculations import _resolve_def
+
+    if not isinstance(item, dict) or item.get("name"):
+        return None
+    name = _resolve_def(item).get("display_name")
+    if name:
+        return name
+    if "def_key" not in item:
+        return None
+    # A district whose definition has since been deleted still has its key.
+    key = item.get("def_key") or item.get("type")
+    return str(key).replace("_", " ").title() if key else "Empty slot"
+
+
+app.jinja_env.globals.update(
+    conflicts_under=_conflicts_under, is_blank_value=is_blank_value, district_label=_district_label,
+)
 
 
 # ---------------------------------------------------------------------------
