@@ -730,6 +730,11 @@ def calculate_all_fields(target, schema, target_data_type, return_breakdowns=Fal
         calculated_values["technology_category_cost_modifiers"] = _tc_cat_mods
         target["technology_category_cost_modifiers"] = _tc_cat_mods
 
+        # Same for district and city cost reductions.
+        _cost_reductions = collect_build_cost_reductions(overall_total_modifiers)
+        calculated_values["build_cost_reductions"] = _cost_reductions
+        target["build_cost_reductions"] = _cost_reductions
+
     record_timing("capacity_and_meta_modifiers_ms", phase_start)
 
     phase_start = perf_counter()
@@ -3970,6 +3975,54 @@ def apply_recruitment_discount(cost, discount):
     if discount < 0:
         return int(math.floor(value + 1e-9))
     return cost
+
+
+# The most a district's or city's cost can be reduced, for each resource.
+MAX_BUILD_COST_REDUCTION = 0.5
+
+
+def collect_build_cost_reductions(totals):
+    """{"district": {resource: fraction off}, "city": {...}} from a nation's
+    summed modifiers, leaving out zeros. "all" applies to every resource.
+
+    Sums the Cost Reduction modifier (json-data/modifier_types.json's
+    build_cost_reduction) and the race traits' district_cost / city_cost
+    (Industrious, Clumsy), where a negative number means cheaper. Uncapped:
+    build_cost caps the sum for each resource."""
+    reductions = {}
+    resources = next(
+        f["options"] for f in json_data["modifier_types"]["build_cost_reduction"]["extra_fields"]
+        if f["key"] == "resource"
+    )
+    for build_type in ("district", "city"):
+        by_resource = {}
+        for resource in (option["key"] for option in resources):
+            value = sum(
+                totals.get(f"{applies_to}_{resource}_cost_reduction", 0) or 0
+                for applies_to in (build_type, "both")
+            )
+            if resource == "all":
+                value -= totals.get(f"{build_type}_cost", 0) or 0
+            if value:
+                by_resource[resource] = round(value, 6)
+        reductions[build_type] = by_resource
+    return reductions
+
+
+def build_cost(nation, build_type, cost):
+    """What a district or city ("district" / "city") costs this nation, from
+    its listed cost. Reductions add up, to at most MAX_BUILD_COST_REDUCTION for
+    each resource; a reduced amount is rounded up."""
+    reductions = ((nation or {}).get("build_cost_reductions") or {}).get(build_type) or {}
+    if not reductions:
+        return dict(cost or {})
+    return {
+        resource: apply_recruitment_discount(
+            amount,
+            min(reductions.get("all", 0) + reductions.get(resource, 0), MAX_BUILD_COST_REDUCTION),
+        ) if isinstance(amount, (int, float)) else amount
+        for resource, amount in (cost or {}).items()
+    }
 
 
 # The Bastion district: its owner picks up to three unit names, and those units

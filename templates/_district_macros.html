@@ -177,7 +177,11 @@
         <div class="dc-cost-heading">Build Cost{% if dd.get('upkeep') %} / Upkeep{% endif %}</div>
         <span class="dc-cost">
             {%- set cost_parts = [] -%}
-            {%- for res, amt in dd.get('cost', {}).items() -%}{%- set _ = cost_parts.append(amt|string ~ ' ' ~ res|title) -%}{%- endfor -%}
+            {%- set nation_cost = build_cost(nation, 'district', dd.get('cost')) -%}
+            {%- for res, amt in dd.get('cost', {}).items() -%}
+                {%- set was = ('<s class="muted">' ~ amt ~ '</s> ')|safe if nation_cost[res] != amt else '' -%}
+                {%- set _ = cost_parts.append(was ~ nation_cost[res] ~ ' ' ~ res|title) -%}
+            {%- endfor -%}
             {%- if cost_parts -%}{{ cost_parts | join(', ') }}{%- else -%}<span class="muted">Free</span>{%- endif -%}
             {%- if dd.get('upkeep') -%}{%- set upk = [] -%}{%- for res, amt in dd.upkeep.items() -%}{%- set _ = upk.append(amt|string ~ ' ' ~ res|title) -%}{%- endfor -%}{%- if upk %} / {{ upk | join(', ') }}/tick{%- endif -%}{%- endif -%}
         </span>

@@ -468,9 +468,6 @@ def evaluate_nation_state(old_nation):
     )
     open_district_slots  = max(0, district_slots - current_district_cnt)
 
-    # District cost modifier (e.g. -0.3 for Industrious race)
-    district_cost_mod = old_nation.get("district_cost", 0)
-
     territory_types = old_nation.get("territory_types", {})
 
     # Resources the nation actually participates in — produced or consumed by
@@ -515,7 +512,8 @@ def evaluate_nation_state(old_nation):
         "existing_def_key_counts": existing_def_key_counts,
         "existing_types":        existing_types,
         "open_district_slots":   open_district_slots,
-        "district_cost_mod":     district_cost_mod,
+        # For build_cost: what lowers this nation's district and city costs
+        "build_cost_reductions": old_nation.get("build_cost_reductions", {}),
         "trade_speed":           old_nation.get("trade_speed", 7),
         "territory_types":       territory_types,
         "resource_capacity":     old_nation.get("nation_resource_capacity", {}),
@@ -1404,12 +1402,6 @@ def market_price_tick(old_nations, new_nations, schema):
 # District scoring and planning
 # ---------------------------------------------------------------------------
 
-def _apply_district_cost_mod(raw_cost, cost_mod):
-    """Apply a fractional cost modifier (e.g. -0.3 for Industrious) to a cost dict."""
-    factor = max(0.1, 1.0 + cost_mod)
-    return {r: max(1, math.ceil(amt * factor)) for r, amt in raw_cost.items()}
-
-
 def _price_scale(resource_key, prices):
     """Return a normalisation factor so 1 unit of any resource maps to a comparable
     gold-equivalent value.  Money itself is scaled at 1/100 so that +150 money_income
@@ -1804,7 +1796,7 @@ def score_buildable_districts(old_nation, state, need_weights, market_buy_prices
     DB-driven districts take priority; legacy JSON districts also considered.
     job_assignments: {job_key: pop_count} from the current or simulated assignment.
     """
-    from calculations.field_calculations import check_district_requirements
+    from calculations.field_calculations import build_cost, check_district_requirements
 
     if state["open_district_slots"] <= 0:
         return []
@@ -1917,7 +1909,7 @@ def score_buildable_districts(old_nation, state, need_weights, market_buy_prices
             continue
 
         raw_cost    = dd.get("cost", {})
-        actual_cost = _apply_district_cost_mod(raw_cost, state["district_cost_mod"])
+        actual_cost = build_cost(state, "district", raw_cost)
 
         can_afford_now = all(
             state["stockpiles"].get(r, 0) >= amt
@@ -2567,6 +2559,7 @@ def _select_best_city(old_nation, state, exclude_types=None, owned_tiles=None,
     """
     if world_city_coords is None:
         world_city_coords = _fetch_world_city_coords()
+    from calculations.field_calculations import build_cost
     cities_data = json_data.get("cities", {})
     city_slots = old_nation.get("city_slots", 0)
     existing_cities = old_nation.get("cities", [])
@@ -2594,7 +2587,7 @@ def _select_best_city(old_nation, state, exclude_types=None, owned_tiles=None,
         if req_tech and req_tech not in nation_researched:
             continue
         total_cap = _estimate_city_pop_cap(ct, cities_data, old_nation)
-        cost = dict(cdata.get("cost", {}))
+        cost = build_cost(old_nation, "city", cdata.get("cost"))
         total_cost = sum(cost.values())
         city_scores.append((ct, cdata.get("display_name", ct), total_cap, cost, total_cost))
 
@@ -3733,6 +3726,7 @@ def _future_resource_utility(state, secondary_goal=None, old_nation=None):
         except Exception:
             defs = []
 
+    from calculations.field_calculations import build_cost
     check_reqs = None
     if old_nation is not None:
         from calculations.field_calculations import check_district_requirements
@@ -3750,7 +3744,7 @@ def _future_resource_utility(state, secondary_goal=None, old_nation=None):
         if check_reqs is not None and not check_reqs(old_nation, dd):
             continue
         mult = 2.0 if secondary_type and _district_matches_goal(dd, secondary_type, state) else 1.0
-        for r, amt in dd.get("cost", {}).items():
+        for r, amt in build_cost(state, "district", dd.get("cost")).items():
             if isinstance(amt, (int, float)) and amt > 0:
                 if r == "money":
                     # Money costs run 250-2000 vs 2-20 for resources; convert to

@@ -239,6 +239,7 @@ NATION_VIEW_FIELD_TIERS = {
     "city_slots": 3, "cities": 3, "wonders": 3,
     "technologies": 3, "technology_cost_modifier": 3,
     "technology_cost_minimum": 3, "technology_category_cost_modifiers": 3,
+    "build_cost_reductions": 3,
     "progress_quests": 3, "progress_slots": 3,
     "shared_quests": 3, "modifiers": 3,
 

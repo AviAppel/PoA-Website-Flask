@@ -12,7 +12,7 @@ from helpers.tech_helpers import whole_tech_cost
 from copy import deepcopy
 from bson import ObjectId
 
-_NATURAL_KEY_FIELDS = ['name', 'quest_name', 'source', 'modifier_type', 'scope', 'attribute', 'resource_from', 'resource_to', 'field', 'key', 'unit_category', 'unit_stat', 'tier', 'tech_category', 'def_key', 'disease', 'stage_name']
+_NATURAL_KEY_FIELDS = ['name', 'quest_name', 'source', 'modifier_type', 'scope', 'attribute', 'resource_from', 'resource_to', 'field', 'key', 'unit_category', 'unit_stat', 'tier', 'tech_category', 'build_type', 'def_key', 'disease', 'stage_name']
 
 
 def _handle_nation_rename(nation_id, old_name, new_name, session=None):

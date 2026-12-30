@@ -197,7 +197,7 @@ function buildExtraFieldsHTML(fieldName, index, modifierType, currentData) {
 	// missing here (e.g. target_value) is left with no hidden fallback input,
 	// so a stale value from a previously-selected modifier type can leak
 	// into whatever gets submitted for the newly-selected one.
-	const ALL_EXTRA_KEYS = ['resource', 'resource_from', 'resource_to', 'job', 'field', 'attribute', 'unit_category', 'unit_stat', 'tier', 'tech_category', 'terrain', 'node_resource', 'terrain_as', 'target_type', 'target_value', 'unit_name', 'district_key'];
+	const ALL_EXTRA_KEYS = ['resource', 'resource_from', 'resource_to', 'job', 'field', 'attribute', 'unit_category', 'unit_stat', 'tier', 'tech_category', 'build_type', 'terrain', 'node_resource', 'terrain_as', 'target_type', 'target_value', 'unit_name', 'district_key'];
 	const renderedKeys = new Set();
 	let html = '';
 	for (const extra of extraFields) {
@@ -210,6 +210,10 @@ function buildExtraFieldsHTML(fieldName, index, modifierType, currentData) {
 			}
 			html += `<div class="extra-field-group mt-1"><label class="small">${extra.label}:</label>
 				<select class="form-control" name="${fieldName}-${index}-${extra.key}" id="${fieldName}-${index}-${extra.key}">${opts}</select></div>`;
+		} else if (extra.options) {
+			let opts = `<option value="">-- Select ${extra.label} --</option>`;
+			for (const o of extra.options) opts += `<option value="${o.key}" ${o.key === cur ? 'selected' : ''}>${o.name}</option>`;
+			html += `<div class="extra-field-group mt-1"><label class="small">${extra.label}:</label><select class="form-control" name="${fieldName}-${index}-${extra.key}" id="${fieldName}-${index}-${extra.key}">${opts}</select></div>`;
 		} else if (extra.source === 'mrp_defs') {
 			let opts = '<option value="">-- Select Mech RP --</option>';
 			for (const mrp of ALL_MRP_DEFS) {

@@ -1535,8 +1535,9 @@
 							<p>Type: {{ district.get("type", "") }}</p>
 							<p>
 								Cost:
+								{% set nation_cost = build_cost(nation, "district", district.get("cost")) %}
 								{% for resource, cost in district.get("cost", {}).items() %}
-									{{ resource }}: {{ cost }}<br>
+									{{ resource }}: {% if nation_cost[resource] != cost %}<s class="muted">{{ cost }}</s> {% endif %}{{ nation_cost[resource] }}<br>
 								{% endfor %}
 							</p>
 							<p>
@@ -1610,8 +1611,9 @@
 									<p>Name: {{ pf(cur_city_name, pend_city_name if city_name_changed else none) }}</p>
 									<p>
 										Cost:
+										{% set nation_cost = build_cost(nation, "city", city.get("cost")) %}
 										{% for resource, cost in city.get("cost", {}).items() %}
-											{{ resource }}: {{ cost }}<br>
+											{{ resource }}: {% if nation_cost[resource] != cost %}<s class="muted">{{ cost }}</s> {% endif %}{{ nation_cost[resource] }}<br>
 										{% endfor %}
 									</p>
 									<p>
@@ -1920,6 +1922,9 @@
 									{% if extra.source == 'all_resources' %}
 										{% set found = all_resources | selectattr('key', 'equalto', val) | first %}
 										{% set ns.parts = ns.parts + [(found.name if found else val)] %}
+									{% elif extra.options %}
+										{% set found = extra.options | selectattr('key', 'equalto', val) | first %}
+										{% set ns.parts = ns.parts + [(found.name if found else val)] %}
 									{% elif extra.source == 'mrp_defs' %}
 										{% set found = all_mrp_defs | selectattr('key', 'equalto', val) | first %}
 										{% set ns.parts = ns.parts + [(found.name if found else val)] %}
@@ -1995,6 +2000,9 @@
 							{% if val %}
 								{% if extra.source == 'all_resources' %}
 									{% set found = all_resources | selectattr('key', 'equalto', val) | first %}
+									{% set ns.parts = ns.parts + [(found.name if found else val)] %}
+								{% elif extra.options %}
+									{% set found = extra.options | selectattr('key', 'equalto', val) | first %}
 									{% set ns.parts = ns.parts + [(found.name if found else val)] %}
 								{% elif extra.source == 'mrp_defs' %}
 									{% set found = all_mrp_defs | selectattr('key', 'equalto', val) | first %}
@@ -2214,6 +2222,8 @@
 			const ALL_DISTRICT_CATEGORIES = {{ all_district_categories | tojson | safe }};
 			const ALL_DISTRICT_DEFS = {{ all_district_defs | tojson | safe }};
 			const DISTRICT_DEFS_MAP = {{ district_defs_map | tojson | safe }};
+			// What each district costs this nation, after its cost reductions
+			const NATION_DISTRICT_COSTS = { {%- for key, dd in district_defs_map.items() %}{{ key | tojson }}: {{ build_cost(nation, "district", dd.get("cost")) | tojson }}, {% endfor -%} };
 			const NATION_TECHNOLOGIES = {{ nation.get("technologies", {}) | tojson | safe }};
 			// Nomads only (null otherwise): node types anywhere in territory -- see
 			// _district_macros.html's territory_nodes for why the card uses these.
@@ -2295,7 +2305,7 @@
 							unit_categories: ALL_UNIT_CATEGORIES, unit_stats: ALL_UNIT_STATS,
 							progress_tiers: ALL_PROGRESS_TIERS, tech_categories: ALL_TECH_CATEGORIES
 						};
-						const arr = srcMap[ef.source];
+						const arr = ef.options || srcMap[ef.source];
 						return arr ? lookupDcName(arr, v) : toTitleCaseDc(v);
 					}).filter(Boolean);
 					label = (typeDef.name || toTitleCaseDc(modType)) + (parts.length ? ` (${parts.join(', ')})` : '');
@@ -2409,7 +2419,8 @@
 
 				h += `</div>`;
 
-				const costParts = Object.entries(dd.cost||{}).map(([r,a])=>`${a} ${toTitleCaseDc(r)}`);
+				const nationCost = NATION_DISTRICT_COSTS[defKey] || {};
+				const costParts = Object.entries(dd.cost||{}).map(([r,a])=>(nationCost[r] ?? a) === a ? `${a} ${toTitleCaseDc(r)}` : `<s class="muted">${a}</s> ${nationCost[r]} ${toTitleCaseDc(r)}`);
 				const upkParts  = Object.entries(dd.upkeep||{}).map(([r,a])=>`${a} ${toTitleCaseDc(r)}`);
 				h += `<div class="dc-footer"><div class="dc-cost-heading">Build Cost${upkParts.length?' / Upkeep':''}</div>`;
 				h += `<span class="dc-cost">${costParts.length ? costParts.join(', ') : '<span class="muted">Free</span>'}`;
@@ -2500,7 +2511,7 @@
 			function buildExtraFieldsHTML(fieldName, index, modifierType, currentData) {
 				const typeDef = MODIFIER_TYPES[modifierType] || {};
 				const extraFields = typeDef.extra_fields || [];
-				const ALL_EXTRA_KEYS = ['resource', 'resource_from', 'resource_to', 'job', 'attribute', 'unit_category', 'unit_stat', 'tier', 'tech_category', 'terrain', 'node_resource', 'terrain_as', 'target_type', 'target_value', 'unit_name', 'district_key'];
+				const ALL_EXTRA_KEYS = ['resource', 'resource_from', 'resource_to', 'job', 'attribute', 'unit_category', 'unit_stat', 'tier', 'tech_category', 'build_type', 'terrain', 'node_resource', 'terrain_as', 'target_type', 'target_value', 'unit_name', 'district_key'];
 				const renderedKeys = new Set();
 				let html = '';
 				for (const extra of extraFields) {
@@ -2509,6 +2520,10 @@
 					if (extra.source === 'all_resources') {
 						let opts = '<option value="">-- Select Resource --</option>';
 						for (const res of ALL_RESOURCES) opts += `<option value="${res.key}" ${res.key === cur ? 'selected' : ''}>${res.name}</option>`;
+						html += `<div class="extra-field-group mt-1"><label class="small">${extra.label}:</label><select class="form-control" name="${fieldName}-${index}-${extra.key}" id="${fieldName}-${index}-${extra.key}">${opts}</select></div>`;
+					} else if (extra.options) {
+						let opts = `<option value="">-- Select ${extra.label} --</option>`;
+						for (const o of extra.options) opts += `<option value="${o.key}" ${o.key === cur ? 'selected' : ''}>${o.name}</option>`;
 						html += `<div class="extra-field-group mt-1"><label class="small">${extra.label}:</label><select class="form-control" name="${fieldName}-${index}-${extra.key}" id="${fieldName}-${index}-${extra.key}">${opts}</select></div>`;
 					} else if (extra.source === 'mrp_defs') {
 						let opts = '<option value="">-- Select Mech RP --</option>';
