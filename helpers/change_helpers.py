@@ -234,6 +234,18 @@ def _ensure_item_ids(data):
                 _ensure_item_ids(item)
 
 
+def _ensure_schema_item_ids(data_type, data):
+    """_ensure_item_ids for the fields in the item type's schema.
+
+    Fields outside it (district_details, land_unit_details, resource_desires,
+    ...) are written by the site itself, and nothing looks their entries up by
+    id. When a caller passes the whole stored document, as a market trade does,
+    stamping them made every untouched entry look like a change.
+    """
+    properties = (category_data.get(data_type, {}).get("schema") or {}).get("properties")
+    _ensure_item_ids({k: v for k, v in data.items() if k in properties} if properties else data)
+
+
 def _all_have_ids(lst):
     """Return True if *every* item in ``lst`` is a dict with a non-empty ``_id``.
 
@@ -428,7 +440,7 @@ def request_change(data_type, item_id, change_type, before_data, after_data, rea
     # Propagate stable IDs from before to after where items match by natural key,
     # then stamp fresh IDs on any remaining items that still lack one.
     _reconcile_item_ids(before_data, after_data)
-    _ensure_item_ids(after_data)
+    _ensure_schema_item_ids(data_type, after_data)
 
     # A submitted form fills every field it renders, so values the stored
     # item never had come back as the form's empty value (0 from a number
@@ -499,7 +511,7 @@ def system_request_change(data_type, item_id, change_type, before_data, after_da
     after_data = _strip_recalculable_fields(data_type, after_data)
 
     _reconcile_item_ids(before_data, after_data)
-    _ensure_item_ids(after_data)
+    _ensure_schema_item_ids(data_type, after_data)
 
     before_data, after_data = keep_only_differences(before_data, after_data, change_type)
     differential = calculate_int_changes(before_data, after_data)
