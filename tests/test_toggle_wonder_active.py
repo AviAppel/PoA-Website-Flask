@@ -6,7 +6,7 @@ This is the wonder-side equivalent of unequipping an artifact: a free,
 fully reversible flip that the wonder's OWNING nation's player (not just an
 admin) can do themselves, so unlike toggle_tech_researched it applies
 instantly without going through the request_change/approve_change audit
-flow -- same as purchase_district_upgrade just above it in nation_routes.py.
+flow.
 """
 import importlib
 from unittest.mock import patch, MagicMock

@@ -371,6 +371,7 @@ class ModifierForm(Form):
     unit_stat = StringField("Unit Stat")
     tier = StringField("Tier")
     tech_category = StringField("Tech Category")
+    build_type = StringField("Applies To")
     terrain = StringField("Terrain")
     node_resource = StringField("Node Resource")
     terrain_as = StringField("Terrain As")

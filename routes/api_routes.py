@@ -1,8 +1,11 @@
+import math
+import uuid
 from contextlib import contextmanager
 from copy import deepcopy
 from bson import ObjectId
 from flask import Blueprint, request, jsonify, g
 from app_core import category_data, json_data, mongo
+from calculations.field_calculations import build_cost, check_district_requirements
 from helpers.tech_helpers import whole_tech_cost
 from helpers.auth_helpers import api_key_required
 from helpers.change_helpers import request_change
@@ -806,6 +809,170 @@ def assign_research():
 # The seven tenets every religion takes a stance on, in the order the site
 # shows them (json-data/schemas/religions.json).
 RELIGION_TENETS = ['faith', 'integrity', 'empathy', 'death', 'pleasure', 'aspiration', 'funeral']
+
+
+# ---------------------------------------------------------------------------
+# Buildings: add a district or city to a nation, or remove one.
+# ---------------------------------------------------------------------------
+
+def _buildings():
+    """Every district and city a nation can build, sorted by name. When two
+    share a display name (both "Citadel" cities), the one whose key differs
+    from its name goes by its key, e.g. "Vandadorian Citadel"."""
+    found = [
+        {'kind': 'district', 'key': d['key'], 'name': d.get('display_name') or d['key'],
+         'cost': d.get('cost') or {}, 'def': d}
+        for d in mongo.db.district_defs.find({}) if d.get('key')
+    ] + [
+        {'kind': 'city', 'key': key, 'name': c.get('display_name') or key, 'cost': c.get('cost') or {}, 'def': c}
+        for key, c in json_data.get('cities', {}).items()
+    ]
+    names = [b['name'].lower() for b in found]
+    for building in found:
+        from_key = building['key'].replace('_', ' ')
+        if names.count(building['name'].lower()) > 1 and from_key != building['name'].lower():
+            building['name'] = from_key.title()
+    return sorted(found, key=lambda b: b['name'])
+
+
+def _built(nation, building):
+    """The nation's instances of a building, as [(typed name, entry)]. With
+    more than one they're told apart by city name, or else by number."""
+    field, key_field = ('districts', 'def_key') if building['kind'] == 'district' else ('cities', 'type')
+    entries = [e for e in nation.get(field) or [] if isinstance(e, dict) and e.get(key_field) == building['key']]
+    if len(entries) == 1:
+        return [(building['name'], entries[0])]
+    names = [(e.get('name') or '').strip() for e in entries]
+    return [
+        (f"{building['name']} ({name if name and names.count(name) == 1 else number})", entry)
+        for number, (name, entry) in enumerate(zip(names, entries), 1)
+    ]
+
+
+def _find_building(typed, nation):
+    """(building, entry to remove or None) for a typed building name, which
+    may name one of several, like "Generic City (New Avalon)"."""
+    typed = typed.strip().lower()
+    buildings = _buildings()
+    for building in buildings:
+        if typed == building['name'].lower():
+            return building, None
+    for building in buildings:
+        for label, entry in _built(nation, building):
+            if typed == label.lower():
+                return building, entry
+    return None, None
+
+
+def _meets_requirements(nation, building):
+    if building['kind'] == 'district':
+        return check_district_requirements(nation, building['def'])
+    requirements = building['def'].get('requirements') or {}
+    if requirements.get('tech') and not _tech_researched(_nation_techs(nation), requirements['tech']):
+        return False
+    if requirements.get('name') and requirements['name'] != nation.get('name'):
+        return False
+    return building['key'] == 'generic' or not _built(nation, building)
+
+
+def _resources_text(amounts):
+    names = {r['key']: r['name'] for r in _trade_resources()}
+    return ', '.join(
+        f"{amount:,} {names.get(key, key.replace('_', ' ').title())}" for key, amount in amounts.items() if amount
+    ) or 'nothing'
+
+
+@api_routes.route('/api/buildings', methods=['GET'])
+@api_key_required
+def list_buildings():
+    """{"buildings": ["Academy", ...]}: the name of every district and city."""
+    return jsonify({'buildings': [b['name'] for b in _buildings()]})
+
+
+@api_routes.route('/api/buildings', methods=['POST'])
+@api_key_required
+def change_building():
+    """File a Pending change adding a district or city to a nation, or
+    removing one. The change's reason lists what the player should spend (the
+    nation's cost after its reductions) or is refunded (a quarter of that,
+    each resource rounded up). Storage isn't changed: players do that by hand.
+
+    Expected JSON body:
+      {"user": "<discord id>", "nation": "<name>",
+       "action": "construct" or "deconstruct", "building": "<name>"}
+    """
+    payload = request.get_json(silent=True) or {}
+    user_id = payload.get('user')
+    nation_name = payload.get('nation')
+    action = payload.get('action')
+    typed = payload.get('building')
+    if not user_id or not nation_name or not isinstance(typed, str) or not typed.strip():
+        return jsonify({'error': 'Required fields: user, nation, action, building'}), 400
+    if action not in ('construct', 'deconstruct'):
+        return jsonify({'error': 'action must be "construct" or "deconstruct"'}), 400
+    if not mongo.db.players.find_one({'id': str(user_id)}):
+        return jsonify({'error': f'No player found for user {user_id!r}'}), 404
+    nation = mongo.db.nations.find_one({'name': nation_name})
+    if not nation:
+        return jsonify({'error': f'No nation named {nation_name!r}'}), 404
+    building, entry = _find_building(typed, nation)
+    if not building:
+        return jsonify({'error': f'No building named {typed.strip()!r}'}), 404
+
+    kind, name = building['kind'], building['name']
+    field, key_field = ('districts', 'def_key') if kind == 'district' else ('cities', 'type')
+    before = nation.get(field) or []
+    after = deepcopy(before)
+    cost = build_cost(nation, kind, building['cost'])
+    note = None
+
+    if action == 'construct':
+        slots = nation.get('district_slots' if kind == 'district' else 'city_slots') or 0
+        used = sum(1 for e in before if isinstance(e, dict) and (e.get(key_field) or e.get('type')))
+        if used >= slots:
+            return jsonify({'error': f'{nation_name} has no free {kind} slot ({used} of {slots} used)'}), 409
+        if not _meets_requirements(nation, building):
+            note = f"{nation_name} doesn't seem to meet the requirements for {name}"
+        new = ({'type': '', 'def_key': building['key'], 'node': '', 'upgrades': []} if kind == 'district'
+               else {'name': '', 'type': building['key'], 'node': '', 'wall': ''})
+        empty = next((i for i, e in enumerate(after)
+                      if isinstance(e, dict) and not e.get(key_field) and not e.get('type')), None)
+        if empty is None:
+            after.append({**new, '_id': uuid.uuid4().hex[:8]})
+        else:
+            # Keep the empty slot's id, unless a map tile still uses it from
+            # the slot's previous building: the new one isn't on that tile.
+            slot_id = after[empty].get('_id')
+            if not slot_id or mongo.db.hex_map_tiles.find_one({f'{kind}.id': slot_id}, {'_id': 1}):
+                slot_id = uuid.uuid4().hex[:8]
+            after[empty] = {**new, '_id': slot_id}
+        resources = cost
+        money_line = 'Resources to spend'
+    else:
+        if entry is None:
+            built = _built(nation, building)
+            if not built:
+                return jsonify({'error': f'{nation_name} has no {name}'}), 409
+            if len(built) > 1:
+                options = ', '.join(label for label, _ in built)
+                return jsonify({'error': f'{nation_name} has more than one {name}. Enter one of: {options}'}), 409
+            entry = built[0][1]
+        else:
+            name = next(label for label, e in _built(nation, building) if e is entry)
+        del after[next(i for i, e in enumerate(before) if e is entry)]
+        resources = {key: math.ceil(amount / 4) for key, amount in cost.items()}
+        money_line = 'Resources refunded (25% of the cost)'
+
+    resources_line = f'{money_line}: {_resources_text(resources)}'
+    reason = f'{action.capitalize()} {name}. {resources_line}.' + (f' Note: {note}.' if note else '')
+    with _acting_as(user_id):
+        change_id = request_change('nations', nation['_id'], 'Update', {field: before}, {field: after}, reason)
+    if not change_id:
+        return jsonify({'error': 'Failed to create change request'}), 500
+    return jsonify({
+        'change_id': str(change_id), 'status': 'Pending', 'building': name, 'action': action,
+        'resources': resources, 'resources_line': resources_line, 'note': note,
+    }), 201
 
 
 @api_routes.route('/api/religions', methods=['GET'])

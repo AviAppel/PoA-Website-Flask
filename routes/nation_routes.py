@@ -16,8 +16,8 @@ from forms import form_generator, wtform_to_json
 import json
 from time import perf_counter
 from calculations.field_calculations import (
-    calculate_all_fields, _resolve_def, check_upgrade_requirements, get_district_inactive_reason,
-    calculate_unit_strength, load_db_units, BASTION_KEY, BASTION_UNIT_FIELDS,
+    calculate_all_fields, check_upgrade_requirements, get_district_inactive_reason,
+    calculate_unit_strength, load_db_units, BASTION_KEY, BASTION_UNIT_FIELDS, build_cost,
 )
 from bson import ObjectId
 from helpers.visibility_helpers import get_item_visibility, log_visibility_bypass, strip_form_data_to_tier, nation_field_tier
@@ -76,7 +76,7 @@ app.jinja_env.globals.update(race_trait_is_war_relevant=race_trait_is_war_releva
 # Exposed so nation_owner.html's unit tables can show each unit's combat
 # power score (computed from its live, nation-buffed effective_stats) without
 # this needing to be cached onto the nation document itself.
-app.jinja_env.globals.update(calculate_unit_strength=calculate_unit_strength)
+app.jinja_env.globals.update(calculate_unit_strength=calculate_unit_strength, build_cost=build_cost)
 app.jinja_env.globals.update(BASTION_KEY=BASTION_KEY, BASTION_UNIT_FIELDS=BASTION_UNIT_FIELDS)
 
 nation_routes = Blueprint("nation_routes", __name__)
@@ -137,14 +137,13 @@ def _deserialize_district_upgrades(dist):
 
 
 def _restore_live_district_upgrades(form_data, nation):
-    """Guard against reverting upgrades purchased since the edit page loaded,
+    """Guard against reverting upgrades added since the edit page loaded,
     without discarding a deliberate checkbox toggle made in this submission.
 
-    District upgrades are purchased via a dedicated route that writes directly
-    to Mongo ($push), bypassing the change-request system entirely. The edit
+    Another change request can add an upgrade while this page is open. The edit
     form only ever knows whatever `upgrades` looked like when the page was
     rendered, so an unrelated edit submitted from a stale-loaded page would
-    otherwise silently revert any upgrades purchased since.
+    otherwise silently revert any upgrades added since.
 
     `upgrades_snapshot` (see forms.py's DistrictDict) mirrors `upgrades` as it
     was when the page was rendered and never changes client-side. Comparing
@@ -1486,67 +1485,14 @@ def _upload_nation_image(nation, image_type):
     return jsonify({"success": False, "error": result}), 500
 
 
-@nation_routes.route("/nations/item/<path:nation_name>/district/<instance_id>/upgrade/<upgrade_key>", methods=["POST"])
-def purchase_district_upgrade(nation_name, instance_id, upgrade_key):
-    nation = mongo.db.nations.find_one({"name": nation_name})
-    if not nation:
-        return jsonify({"error": "Nation not found"}), 404
-
-    if not _is_nation_owner_or_admin(str(nation["_id"])):
-        return jsonify({"error": "Unauthorized"}), 403
-
-    # Find the district instance
-    district = next(
-        (d for d in nation.get("districts", []) if isinstance(d, dict) and d.get("_id") == instance_id),
-        None
-    )
-    if not district:
-        return jsonify({"error": "District instance not found"}), 404
-
-    if not district.get("def_key"):
-        return jsonify({"error": "Upgrades are only available for DB-defined districts"}), 400
-
-    district_def = _resolve_def(district)
-    if not district_def:
-        return jsonify({"error": "District definition not found"}), 404
-
-    upgrade_def = next((u for u in district_def.get("upgrades", []) if u.get("key") == upgrade_key), None)
-    if not upgrade_def:
-        return jsonify({"error": "Upgrade not found"}), 404
-
-    if upgrade_key in (district.get("upgrades") or []):
-        return jsonify({"error": "Upgrade already purchased"}), 400
-
-    if not check_upgrade_requirements(nation, upgrade_def):
-        return jsonify({"error": "Requirements not met"}), 400
-
-    # Deduct cost (same as district build cost)
-    cost = district_def.get("cost", {})
-    if cost:
-        storage = nation.get("storage", {})
-        for resource, amount in cost.items():
-            if (storage.get(resource) or 0) < amount:
-                return jsonify({"error": f"Insufficient {resource}"}), 400
-        cost_deductions = {"$inc": {f"storage.{r}": -a for r, a in cost.items()}}
-        mongo.db.nations.update_one({"_id": nation["_id"]}, cost_deductions)
-
-    # Add upgrade key to the district instance
-    mongo.db.nations.update_one(
-        {"_id": nation["_id"], "districts._id": instance_id},
-        {"$push": {"districts.$.upgrades": upgrade_key}}
-    )
-
-    return jsonify({"ok": True, "upgrade_key": upgrade_key})
-
-
 @nation_routes.route("/nations/item/<path:nation_name>/wonders/<wonder_id>/toggle_active", methods=["POST"])
 def toggle_wonder_active(nation_name, wonder_id):
     """Lets a wonder's owning nation turn its effects on/off without giving
     up ownership of it -- the same idea as a character unequipping an
     artifact (see _modifier_source_active in field_calculations.py, which
     both share). This IS a player-facing action: unlike toggle_tech_researched
-    below, it's free and fully reversible, so it applies instantly like
-    purchase_district_upgrade above instead of going through the
+    below, it's free and fully reversible, so it applies instantly
+    instead of going through the
     request_change/approve_change audit flow."""
     nation = mongo.db.nations.find_one({"name": nation_name})
     if not nation:

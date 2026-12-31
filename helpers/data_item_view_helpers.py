@@ -311,7 +311,8 @@ def build_item_view(schema, item, breakdowns, linked_objects, json_data,
                                           .replace("{resource}", sub.get("resource", ""))
                                           .replace("{resource_from}", sub.get("resource_from", ""))
                                           .replace("{resource_to}", sub.get("resource_to", ""))
-                                          .replace("{job}", sub.get("job", "")))
+                                          .replace("{job}", sub.get("job", ""))
+                                          .replace("{build_type}", sub.get("build_type", "")))
                         scope_key = sub.get("scope", "")
                         scope_name = scope_definitions.get(scope_key, {}).get("name", scope_key) if scope_key else ""
                         name_cell_text = type_name

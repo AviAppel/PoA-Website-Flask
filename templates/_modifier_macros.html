@@ -122,6 +122,13 @@
                         <option value="{{ res.key }}" {% if res.key == ef_val %}selected{% endif %}>{{ res.name }}</option>
                       {% endfor %}
                     </select>
+                  {% elif extra.options %}
+                    <select class="form-control" name="{{ field_name }}-{{ idx }}-{{ extra.key }}" id="{{ field_name }}-{{ idx }}-{{ extra.key }}">
+                      <option value="">-- Select {{ extra.label }} --</option>
+                      {% for o in extra.options %}
+                        <option value="{{ o.key }}" {% if o.key == ef_val %}selected{% endif %}>{{ o.name }}</option>
+                      {% endfor %}
+                    </select>
                   {% elif extra.source == 'mrp_defs' %}
                     <select class="form-control" name="{{ field_name }}-{{ idx }}-{{ extra.key }}" id="{{ field_name }}-{{ idx }}-{{ extra.key }}">
                       <option value="">-- Select Mech RP --</option>
@@ -224,7 +231,7 @@
                   {% endif %}
                 </div>
               {% endfor %}
-              {% for fkey in ['resource', 'resource_from', 'resource_to', 'job', 'field', 'attribute', 'unit_category', 'unit_stat', 'tier', 'tech_category', 'terrain', 'target_type', 'target_value', 'unit_name', 'district_key', 'district_category', 'city'] %}
+              {% for fkey in ['resource', 'resource_from', 'resource_to', 'job', 'field', 'attribute', 'unit_category', 'unit_stat', 'tier', 'tech_category', 'build_type', 'terrain', 'target_type', 'target_value', 'unit_name', 'district_key', 'district_category', 'city'] %}
                 {% if fkey not in used_keys %}
                   {# Blank, to clear values left from a previous modifier type — except
                      the legacy "field" key, which modifiers without a modifier_type
@@ -402,6 +409,13 @@
                         <option value="{{ res.key }}" {% if res.key == cur %}selected{% endif %}>{{ res.name }}</option>
                       {% endfor %}
                     </select>
+                  {% elif extra.options %}
+                    <select class="form-control" name="{{ ef.name }}" id="{{ ef.id }}">
+                      <option value="">-- Select {{ extra.label }} --</option>
+                      {% for o in extra.options %}
+                        <option value="{{ o.key }}" {% if o.key == (ef.data or '') %}selected{% endif %}>{{ o.name }}</option>
+                      {% endfor %}
+                    </select>
                   {% elif extra.source == 'mrp_defs' %}
                     {% set cur = ef.data or '' %}
                     <select class="form-control" name="{{ ef.name }}" id="{{ ef.id }}">
@@ -519,7 +533,7 @@
                   {% endif %}
                 </div>
               {% endfor %}
-              {% for fkey in ['resource', 'resource_from', 'resource_to', 'job', 'field', 'attribute', 'unit_category', 'unit_stat', 'tier', 'tech_category', 'terrain', 'target_type', 'target_value', 'unit_name', 'district_key', 'district_category', 'city'] %}
+              {% for fkey in ['resource', 'resource_from', 'resource_to', 'job', 'field', 'attribute', 'unit_category', 'unit_stat', 'tier', 'tech_category', 'build_type', 'terrain', 'target_type', 'target_value', 'unit_name', 'district_key', 'district_category', 'city'] %}
                 {% if fkey not in used_keys %}
                 {# See the dict-mode loop above: keep the legacy "field" key's value. #}
                 <input type="hidden" name="{{ modifier_field.form[fkey].name }}" value="{{ (modifier_field.form[fkey].data or '') if fkey == 'field' else '' }}">
@@ -695,6 +709,13 @@ if(!window.onScalingChange){window.onScalingChange=function(s){var row=s.closest
               <option value="{{ res.key }}" {% if res.key == ef_val %}selected{% endif %}>{{ res.name }}</option>
               {% endfor %}
             </select>
+            {% elif ef.options %}
+            <select name="{{ prefix }}extra_{{ ef.key }}" class="form-control" style="font-size:0.8rem;">
+              <option value="">--</option>
+              {% for o in ef.options %}
+              <option value="{{ o.key }}" {% if o.key == ef_val %}selected{% endif %}>{{ o.name }}</option>
+              {% endfor %}
+            </select>
             {% elif ef.source == 'mrp_defs' %}
             <select name="{{ prefix }}extra_{{ ef.key }}" class="form-control" style="font-size:0.8rem;">
               <option value="">--</option>
@@ -779,6 +800,7 @@ if(!window.onScalingChange){window.onScalingChange=function(s){var row=s.closest
       {%- if ef_val -%}
         {%- set ns2 = namespace(found=ef_val | replace('_',' ') | title) -%}
         {%- if   ef.source == 'all_resources'  -%}{%- for x in all_resources     -%}{%- if x.key == ef_val -%}{%- set ns2.found = x.name -%}{%- endif -%}{%- endfor -%}
+        {%- elif ef.options                     -%}{%- for x in ef.options        -%}{%- if x.key == ef_val -%}{%- set ns2.found = x.name -%}{%- endif -%}{%- endfor -%}
         {%- elif ef.source == 'mrp_defs'        -%}{%- for x in all_mrp_defs      -%}{%- if x.key == ef_val -%}{%- set ns2.found = x.name -%}{%- endif -%}{%- endfor -%}
         {%- elif ef.source == 'terrains'        -%}{%- for x in all_terrains      -%}{%- if x.key == ef_val -%}{%- set ns2.found = x.name -%}{%- endif -%}{%- endfor -%}
         {%- elif ef.source == 'attributes'      -%}{%- for x in all_attributes    -%}{%- if x.key == ef_val -%}{%- set ns2.found = x.name -%}{%- endif -%}{%- endfor -%}

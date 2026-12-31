@@ -540,6 +540,39 @@
         ],
         "applicable_to": ["nation"]
     },
+    "build_cost_reduction": {
+        "name": "Cost Reduction",
+        "description": "Reduces the cost of the nation's districts, cities, or both. 0.2 = 20% off. Reductions add up, to at most 50% off each resource.",
+        "value_format": "percentage",
+        "field_template": "{build_type}_{resource}_cost_reduction",
+        "extra_fields": [
+            {
+                "key": "build_type",
+                "label": "Applies To",
+                "options": [
+                    {"key": "district", "name": "Districts"},
+                    {"key": "city", "name": "Cities"},
+                    {"key": "both", "name": "Districts and Cities"}
+                ]
+            },
+            {
+                "key": "resource",
+                "label": "Resource",
+                "options": [
+                    {"key": "all", "name": "All"},
+                    {"key": "food", "name": "Food"},
+                    {"key": "wood", "name": "Wood"},
+                    {"key": "stone", "name": "Stone"},
+                    {"key": "mounts", "name": "Mounts"},
+                    {"key": "research", "name": "Research"},
+                    {"key": "magic", "name": "Magic"},
+                    {"key": "iron", "name": "Iron"},
+                    {"key": "gunpowder", "name": "Gunpowder"}
+                ]
+            }
+        ],
+        "applicable_to": ["nation"]
+    },
     "stability_loss_chance_on_leader_death": {
         "name": "Stability Loss Chance on Leader Death",
         "value_format": "percentage",
