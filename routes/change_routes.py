@@ -494,8 +494,9 @@ def data_type_pending_changes(data_type, page=1):
     # Get paginated results - filter by data_type
     skip = (page - 1) * items_per_page
     pending_changes = list(db.find(
-        {"status": "Pending", "target_collection": data_type}, 
-        query_dict
+        {"status": "Pending", "target_collection": data_type},
+        query_dict,
+        allow_disk_use=True,
     ).sort([("last_modified_time", ASCENDING), ("time_requested", ASCENDING)])
      .skip(skip).limit(items_per_page))
 

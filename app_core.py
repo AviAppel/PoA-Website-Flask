@@ -260,6 +260,15 @@ def ensure_mongo_indexes():
             # in-memory sort limit outright once the backlog grew past a
             # few prior ticks failing to fully archive it.
             [("session_number", ASCENDING)],
+            # Backs change_routes.py's data_type_pending_changes/
+            # data_type_archived_changes ({"target_collection": data_type}
+            # plus the same sort as above) — without a target_collection
+            # prefix, the planner can pick a plan that sorts the matching
+            # subset in memory instead of walking an index in sorted order,
+            # which hits the same 32MB limit once a deep page (e.g. a
+            # crawler hitting /<data_type>/changes/archived/page/2103) pulls
+            # in enough of the backlog.
+            [("target_collection", ASCENDING), ("last_modified_time", DESCENDING), ("time_requested", DESCENDING)],
         ],
         "mrp_defs": [[("key", ASCENDING)]],
         "suggestions": [[("status", ASCENDING), ("created_at", DESCENDING)]],
@@ -985,12 +994,19 @@ def restore_mongodb(backup_path=None, backup_date=None, s3_key=None, s3_bucket=N
             return obj
 
         # Only convert top-level _id and known reference fields for collections that
-        # store large nested blobs (before_data/after_data).  Recursing into those
-        # blobs on 21 000+ documents is extremely slow and converts strings that should
-        # remain as strings.
-        # "target" stores the ObjectId of the item being changed (not a string reference).
-        _SHALLOW_ID_FIELDS = {"_id", "target_id", "target", "requester", "approver"}
-        _SHALLOW_ONLY_COLLECTIONS = {"changes"}
+        # store large nested blobs (before_data/after_data, or propagation_outbox's
+        # changed_object -- a full snapshot of whatever nation/character/etc. changed,
+        # saved for a deferred recalculation cascade).  Recursing into those blobs is
+        # extremely slow (2026-12-29: just 1,688 propagation_outbox entries, averaging
+        # ~94KB each thanks to changed_object, took minutes instead of seconds) and
+        # converts strings that should remain as strings. Safe to skip: every known
+        # reader of these blobs (e.g. get_dependent_objects's
+        # `ObjectId(changed_object.get(target_field))`) already re-coerces whatever
+        # type a field happens to be rather than assuming it was pre-converted.
+        # "target" stores the ObjectId of the item being changed (not a string
+        # reference); "changed_object_id" is propagation_outbox's equivalent.
+        _SHALLOW_ID_FIELDS = {"_id", "target_id", "target", "requester", "approver", "changed_object_id"}
+        _SHALLOW_ONLY_COLLECTIONS = {"changes", "propagation_outbox"}
 
         def restore_top_ids_only(doc):
             if not isinstance(doc, dict):

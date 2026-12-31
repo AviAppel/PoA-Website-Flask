@@ -10,11 +10,13 @@ misc_routes = Blueprint('misc_routes', __name__)
 def robots_txt():
     content = (
         "User-agent: *\n"
-        "Disallow: /changes/\n"
-        "Disallow: /changes/archived\n"
-        "Disallow: /changes/pending\n"
+        "Disallow: /changes\n"
+        "Disallow: /*/changes\n"
+        "Disallow: /*/item/*/changes\n"
+        "Disallow: /my_changes\n"
         "Disallow: /recalculate_all_objects\n"
         "Disallow: /recalculate\n"
+        "Disallow: /*/item/*/recalculate\n"
     )
     return Response(content, mimetype='text/plain')
 
