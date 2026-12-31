@@ -34,9 +34,10 @@
 {% macro _val(v) %}{% if v is none %}None{% elif v == "" %}""{% elif v == 0 %}0{% else %}{{ v }}{% endif %}{% endmacro %}
 
 {# Return a human-readable label for a dict item.
-   Tries common "name" fields in priority order. #}
+   A district shows its name; anything else tries common "name" fields in
+   priority order. #}
 {% macro _item_label(item) %}
-    {% set ns = namespace(found='') %}
+    {% set ns = namespace(found=district_label(item) or '') %}
     {% for k in ['name', 'quest_name', 'source', 'field', 'key', 'type', 'modifier'] %}
         {% if ns.found == '' and item.get(k) %}
             {% set ns.found = item.get(k) | string %}
@@ -45,7 +46,9 @@
     {% if ns.found %}{{ ns.found }}{% elif item._id is defined %}{{ item._id }}{% else %}item{% endif %}
 {% endmacro %}
 
-{# Same as _item_label but with whitespace stripped, safe for equality comparisons. #}
+{# Like _item_label but with whitespace stripped, safe for equality comparisons.
+   Only for matching items up: it leaves out district names, since a nation can
+   have two of the same district. #}
 {%- macro _label_for(item) -%}
 {%- set ns = namespace(found='') -%}
 {%- for k in ['name', 'quest_name', 'source', 'field', 'key', 'type', 'modifier'] -%}
@@ -54,10 +57,19 @@
 {%- if ns.found -%}{{ ns.found }}{%- elif item._id is defined -%}{{ item._id }}{%- else -%}item{%- endif -%}
 {%- endmacro -%}
 
-{# Render all key:value pairs of a dict, skipping _id and empty values #}
-{% macro _item_fields(item) %}
+{# Render all key:value pairs of a dict, skipping _id and empty values.
+   ``labelled`` means the item's label is shown above, so a district's own key
+   isn't repeated; without a label, the district's name is shown instead. #}
+{% macro _item_fields(item, labelled=true) %}
+    {% set district = district_label(item) %}
+    {% if district and not labelled %}
+        <div class="dict-change-item">
+            <span class="dict-key">district:</span>
+            <span class="dict-value">{{ district }}</span>
+        </div>
+    {% endif %}
     {% for k, v in item.items() %}
-        {% if k != '_id' and v is not none and v != "" and v != [] and v != {} %}
+        {% if k != '_id' and not (district and k in ['def_key', 'type']) and v is not none and v != "" and v != [] and v != {} %}
             <div class="dict-change-item">
                 <span class="dict-key">{{ k }}:</span>
                 <span class="dict-value">{% if v is mapping %}<em>(nested dict)</em>{% elif v is sequence and v is not string %}[{{ v | join(', ') }}]{% else %}{{ _val(v) }}{% endif %}</span>
@@ -71,8 +83,19 @@
 {% macro _item_diff(before_item, after_item) %}
     {% set all_keys = (before_item.keys()|list + after_item.keys()|list)|unique|list %}
     {% set ns = namespace(any_change=false) %}
+    {# A different district in the same slot: show the names, not the keys. #}
+    {% set before_district = district_label(before_item) %}
+    {% set after_district = district_label(after_item) %}
+    {% set is_district = before_district and after_district %}
+    {% if is_district and before_district != after_district %}
+        {% set ns.any_change = true %}
+        <div class="dict-change-item">
+            <span class="dict-key">district:</span>
+            <span class="simple-change">{{ before_district }} → {{ after_district }}</span>
+        </div>
+    {% endif %}
     {% for k in all_keys %}
-        {% if k != '_id' %}
+        {% if k != '_id' and not (is_district and before_district != after_district and k in ['def_key', 'type']) %}
             {% set bv = before_item.get(k) %}
             {% set av = after_item.get(k) %}
             {% if bv != av %}
@@ -260,7 +283,7 @@
                 {% if ns.count == 0 %}<div class="array-section array-items-added"><div class="array-section-header">Added:</div>{% endif %}
                 {% set ns.count = ns.count + 1 %}
                 <div class="array-item-added">
-                    <div class="array-item-header">+ {{ ai_lbl }}</div>
+                    <div class="array-item-header">+ {{ _item_label(ai) }}</div>
                     <div class="array-item-body">{{ _item_fields(ai) }}</div>
                 </div>
             {% endif %}
@@ -281,7 +304,7 @@
                 {% if ns.count == 0 %}<div class="array-section array-items-removed"><div class="array-section-header">Removed:</div>{% endif %}
                 {% set ns.count = ns.count + 1 %}
                 <div class="array-item-removed">
-                    <div class="array-item-header">- {{ bi_lbl }}</div>
+                    <div class="array-item-header">- {{ _item_label(bi) }}</div>
                     <div class="array-item-body">{{ _item_fields(bi) }}</div>
                 </div>
             {% endif %}
@@ -305,7 +328,7 @@
                         {% if ns.count == 0 %}<div class="array-section array-items-modified"><div class="array-section-header">Modified:</div>{% endif %}
                         {% set ns.count = ns.count + 1 %}
                         <div class="array-item-changed">
-                            <div class="array-item-header">~ {{ bi_lbl }}</div>
+                            <div class="array-item-header">~ {{ _item_label(bi) }}</div>
                             <div class="array-item-body">{{ _item_diff(bi, ai) }}</div>
                         </div>
                     {% endif %}
@@ -403,7 +426,7 @@
                 {% for i in range(before_value|length, after_value|length) %}
                     <div class="array-item-added">
                         <div class="array-index">Item {{ i+1 }}:</div>
-                        {% if after_value[i] is mapping %}{{ _item_fields(after_value[i]) }}{% else %}<span class="dict-value">{{ _val(after_value[i]) }}</span>{% endif %}
+                        {% if after_value[i] is mapping %}{{ _item_fields(after_value[i], labelled=false) }}{% else %}<span class="dict-value">{{ _val(after_value[i]) }}</span>{% endif %}
                     </div>
                 {% endfor %}
             </div>
@@ -415,7 +438,7 @@
                 {% for i in range(after_value|length, before_value|length) %}
                     <div class="array-item-removed">
                         <div class="array-index">Item {{ i+1 }}:</div>
-                        {% if before_value[i] is mapping %}{{ _item_fields(before_value[i]) }}{% else %}<span class="dict-value">{{ _val(before_value[i]) }}</span>{% endif %}
+                        {% if before_value[i] is mapping %}{{ _item_fields(before_value[i], labelled=false) }}{% else %}<span class="dict-value">{{ _val(before_value[i]) }}</span>{% endif %}
                     </div>
                 {% endfor %}
             </div>
